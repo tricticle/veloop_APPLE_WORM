@@ -1,15 +1,36 @@
 import type { Metadata, Viewport } from 'next'
+import { JetBrains_Mono, Outfit, Plus_Jakarta_Sans } from 'next/font/google'
 import { GAME_NAME } from '@/src/config/gameConfig'
 import './globals.css'
+
+const outfit = Outfit({
+  subsets: ['latin'],
+  weight: ['500', '600', '700', '800'],
+  variable: '--font-outfit',
+  display: 'swap',
+})
+
+const plusJakarta = Plus_Jakarta_Sans({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700', '800'],
+  variable: '--font-jakarta',
+  display: 'swap',
+})
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ['latin'],
+  weight: ['500', '700'],
+  variable: '--font-jetbrains',
+  display: 'swap',
+})
 
 export const metadata: Metadata = {
   title: {
     default: GAME_NAME,
     template: `%s | ${GAME_NAME}`,
   },
-  description: `Guide a bright green worm through a handcrafted jungle of wood-grain trails, apples, and swooping birds in ${GAME_NAME}.`,
+  description: `Guide a clever emerald worm through handcrafted wooden trails, collect apples, rescue birds, and unlock the portal in ${GAME_NAME}.`,
   applicationName: GAME_NAME,
-  generator: 'v0.app',
   icons: {
     icon: [
       { url: '/icon-light-32x32.png', media: '(prefers-color-scheme: light)' },
@@ -20,21 +41,27 @@ export const metadata: Metadata = {
   },
   openGraph: {
     title: GAME_NAME,
-    description: `A playful jungle puzzle adventure with carved wooden trails and lively forest hazards.`,
+    description: `A full-screen forest puzzle adventure with dual-path mazes, expressive characters, and tactile controls.`,
     type: 'website',
   },
 }
 
 export const viewport: Viewport = {
-  colorScheme: 'light',
-  themeColor: '#1f4a32',
+  colorScheme: 'dark',
+  themeColor: '#0c2017',
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
   userScalable: true,
   maximumScale: 5,
 }
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en">
+    <html
+      lang="en"
+      className={`${outfit.variable} ${plusJakarta.variable} ${jetbrainsMono.variable}`}
+    >
       <body className="antialiased">
         {children}
       </body>
