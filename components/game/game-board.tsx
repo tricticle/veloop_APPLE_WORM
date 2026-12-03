@@ -78,98 +78,261 @@ function splitContiguousPaths(points: Coordinate[]): string[] {
     .map((chunk) => chunk.map(({ x, y }) => `${x + 0.5},${y + 0.5}`).join(' '))
 }
 
-function buildCurvedWormPaths(
-  points: Coordinate[],
-  moveCount: number,
-): { paths: string[]; displacedPoints: Map<number, { x: number; y: number }> } {
-  const displacedPoints = new Map<number, { x: number; y: number }>()
-  if (!points.length) return { paths: [], displacedPoints }
+type Vec2 = { x: number; y: number }
 
-  const chunks: Array<Array<{ coord: Coordinate; index: number }>> = [
-    [{ coord: points[0], index: 0 }],
-  ]
+type WormChunkGeometry = {
+  bodyPath: string
+  midPath: string
+  highlightPath: string
+  shadowPath: string
+  segments: Array<{
+    key: string
+    x: number
+    y: number
+    angle: number
+    radius: number
+  }>
+}
+
+function buildSmoothRibbonPath(
+  spine: Vec2[],
+  radii: number[],
+  offsetX = 0,
+  offsetY = 0,
+): string {
+  if (spine.length < 2) return ''
+
+  const left: Vec2[] = []
+  const right: Vec2[] = []
+
+  const tangentAt = (idx: number): Vec2 => {
+    const prev = spine[Math.max(0, idx - 1)]
+    const next = spine[Math.min(spine.length - 1, idx + 1)]
+    const dx = next.x - prev.x
+    const dy = next.y - prev.y
+    const len = Math.hypot(dx, dy) || 1
+    return { x: dx / len, y: dy / len }
+  }
+
+  for (let i = 0; i < spine.length; i += 1) {
+    const t = tangentAt(i)
+    const nx = -t.y
+    const ny = t.x
+    const r = radii[i]
+    const cx = spine[i].x + offsetX
+    const cy = spine[i].y + offsetY
+    left.push({ x: cx + nx * r, y: cy + ny * r })
+    right.push({ x: cx - nx * r, y: cy - ny * r })
+  }
+
+  const startT = tangentAt(0)
+  const startR = radii[0]
+  const startCenter = { x: spine[0].x + offsetX, y: spine[0].y + offsetY }
+  const startCap: Vec2[] = []
+  const startBaseAngle = Math.atan2(-startT.x, startT.y)
+  for (let s = 1; s <= 4; s += 1) {
+    const a = startBaseAngle - (s / 5) * Math.PI
+    startCap.push({
+      x: startCenter.x + Math.cos(a) * startR,
+      y: startCenter.y + Math.sin(a) * startR,
+    })
+  }
+
+  const endIdx = spine.length - 1
+  const endT = tangentAt(endIdx)
+  const endR = radii[endIdx]
+  const endCenter = { x: spine[endIdx].x + offsetX, y: spine[endIdx].y + offsetY }
+  const endCap: Vec2[] = []
+  const endLeftAngle = Math.atan2(endT.x, -endT.y)
+  for (let s = 1; s <= 5; s += 1) {
+    const a = endLeftAngle - (s / 6) * Math.PI
+    endCap.push({
+      x: endCenter.x + Math.cos(a) * endR,
+      y: endCenter.y + Math.sin(a) * endR,
+    })
+  }
+
+  const ring = [...left, ...endCap, ...right.reverse(), ...startCap]
+  return `${ring
+    .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(3)} ${p.y.toFixed(3)}`)
+    .join(' ')} Z`
+}
+
+function buildUnifiedWormGeometry(
+  points: Coordinate[],
+  ateRecently: boolean,
+): WormChunkGeometry[] {
+  if (!points.length) return []
+
+  const chunks: Coordinate[][] = [[points[0]]]
   for (let i = 1; i < points.length; i += 1) {
     const prev = points[i - 1]
     const curr = points[i]
     const manhattan = Math.abs(prev.x - curr.x) + Math.abs(prev.y - curr.y)
     if (manhattan > 1) {
-      chunks.push([{ coord: curr, index: i }])
+      chunks.push([curr])
     } else {
-      chunks[chunks.length - 1].push({ coord: curr, index: i })
+      chunks[chunks.length - 1].push(curr)
     }
   }
 
-  const paths: string[] = []
-  const amp = 0.068
+  return chunks.map((chunk, chunkIdx) => {
+    const isFirstChunk = chunkIdx === 0
+    const isLastChunk = chunkIdx === chunks.length - 1
 
-  for (const chunk of chunks) {
-    if (chunk.length < 2) continue
-
-    if (chunk.length === 2) {
-      const a = { x: chunk[0].coord.x + 0.5, y: chunk[0].coord.y + 0.5 }
-      const b = { x: chunk[1].coord.x + 0.5, y: chunk[1].coord.y + 0.5 }
-      displacedPoints.set(chunk[0].index, a)
-      displacedPoints.set(chunk[1].index, b)
-      const dx = b.x - a.x
-      const dy = b.y - a.y
-      const len = Math.hypot(dx, dy) || 1
-      const nx = -dy / len
-      const ny = dx / len
-      const sign = (moveCount + chunk[0].index) % 2 === 0 ? 1 : -1
-      const cp1x = a.x + dx * 0.35 + nx * amp * sign
-      const cp1y = a.y + dy * 0.35 + ny * amp * sign
-      const cp2x = a.x + dx * 0.65 - nx * amp * sign
-      const cp2y = a.y + dy * 0.65 - ny * amp * sign
-      paths.push(
-        `M ${a.x} ${a.y} C ${cp1x.toFixed(3)} ${cp1y.toFixed(3)}, ${cp2x.toFixed(3)} ${cp2y.toFixed(3)}, ${b.x} ${b.y}`,
-      )
-      continue
+    if (chunk.length === 1) {
+      const cx = chunk[0].x + 0.5
+      const cy = chunk[0].y + 0.5
+      const circle = (r: number, ox = 0, oy = 0) =>
+        `M ${(cx + ox - r).toFixed(3)} ${(cy + oy).toFixed(3)} A ${r.toFixed(3)} ${r.toFixed(3)} 0 1 0 ${(cx + ox + r).toFixed(3)} ${(cy + oy).toFixed(3)} A ${r.toFixed(3)} ${r.toFixed(3)} 0 1 0 ${(cx + ox - r).toFixed(3)} ${(cy + oy).toFixed(3)} Z`
+      return {
+        bodyPath: circle(0.24),
+        midPath: circle(0.185, -0.012, -0.018),
+        highlightPath: circle(0.085, -0.022, -0.048),
+        shadowPath: circle(0.26, 0, 0.045),
+        segments: [],
+      }
     }
 
-    const pts = chunk.map((item, j) => {
-      const base = { x: item.coord.x + 0.5, y: item.coord.y + 0.5 }
-      if (j === 0 || j === chunk.length - 1) {
-        displacedPoints.set(item.index, base)
-        return base
+    const centers: Vec2[] = chunk.map((p) => ({ x: p.x + 0.5, y: p.y + 0.5 }))
+
+    // Gently extend the final tail tip slightly inside its own tile for a natural taper
+    if (isLastChunk && centers.length >= 2) {
+      const prev = centers[centers.length - 2]
+      const tailPt = centers[centers.length - 1]
+      const dx = tailPt.x - prev.x
+      const dy = tailPt.y - prev.y
+      const len = Math.hypot(dx, dy) || 1
+      centers[centers.length - 1] = {
+        x: tailPt.x + (dx / len) * 0.08,
+        y: tailPt.y + (dy / len) * 0.08,
       }
-      const prev = chunk[j - 1].coord
-      const curr = item.coord
-      const next = chunk[j + 1].coord
+    }
+
+    // Build smooth rounded-fillet centerline (straight segments remain dead-center; turns curve cleanly)
+    const spine: Vec2[] = [centers[0]]
+    const fillet = 0.36
+    const pushSubdividedSegment = (from: Vec2, to: Vec2) => {
+      const dist = Math.hypot(to.x - from.x, to.y - from.y)
+      const steps = Math.max(1, Math.ceil(dist / 0.16))
+      for (let s = 1; s <= steps; s += 1) {
+        const t = s / steps
+        spine.push({
+          x: from.x + (to.x - from.x) * t,
+          y: from.y + (to.y - from.y) * t,
+        })
+      }
+    }
+
+    let cursor = centers[0]
+    for (let i = 1; i < centers.length - 1; i += 1) {
+      const prev = centers[i - 1]
+      const curr = centers[i]
+      const next = centers[i + 1]
       const dxIn = curr.x - prev.x
       const dyIn = curr.y - prev.y
       const dxOut = next.x - curr.x
       const dyOut = next.y - curr.y
-      const isStraight = dxIn * dyOut - dyIn * dxOut === 0
-      if (!isStraight) {
-        displacedPoints.set(item.index, base)
-        return base
+      const isStraight = Math.abs(dxIn * dyOut - dyIn * dxOut) < 0.001
+
+      if (isStraight) {
+        pushSubdividedSegment(cursor, curr)
+        cursor = curr
+      } else {
+        const lenIn = Math.hypot(dxIn, dyIn) || 1
+        const lenOut = Math.hypot(dxOut, dyOut) || 1
+        const f = Math.min(fillet, lenIn * 0.45, lenOut * 0.45)
+        const entry = {
+          x: curr.x - (dxIn / lenIn) * f,
+          y: curr.y - (dyIn / lenIn) * f,
+        }
+        const exit = {
+          x: curr.x + (dxOut / lenOut) * f,
+          y: curr.y + (dyOut / lenOut) * f,
+        }
+        pushSubdividedSegment(cursor, entry)
+        const arcSteps = 7
+        for (let s = 1; s <= arcSteps; s += 1) {
+          const t = s / arcSteps
+          const omt = 1 - t
+          spine.push({
+            x: omt * omt * entry.x + 2 * omt * t * curr.x + t * t * exit.x,
+            y: omt * omt * entry.y + 2 * omt * t * curr.y + t * t * exit.y,
+          })
+        }
+        cursor = exit
       }
-      const len = Math.hypot(dxOut, dyOut) || 1
-      const nx = -dyOut / len
-      const ny = dxOut / len
-      const sign = (moveCount + item.index) % 2 === 0 ? 1 : -1
-      const pt = { x: base.x + nx * amp * sign, y: base.y + ny * amp * sign }
-      displacedPoints.set(item.index, pt)
-      return pt
-    })
-
-    const tension = 0.16
-    let d = `M ${pts[0].x} ${pts[0].y}`
-    for (let j = 0; j < pts.length - 1; j += 1) {
-      const p0 = j === 0 ? pts[0] : pts[j - 1]
-      const p1 = pts[j]
-      const p2 = pts[j + 1]
-      const p3 = j + 1 === pts.length - 1 ? pts[pts.length - 1] : pts[j + 2]
-      const cp1x = p1.x + (p2.x - p0.x) * tension
-      const cp1y = p1.y + (p2.y - p0.y) * tension
-      const cp2x = p2.x - (p3.x - p1.x) * tension
-      const cp2y = p2.y - (p3.y - p1.y) * tension
-      d += ` C ${cp1x.toFixed(3)} ${cp1y.toFixed(3)}, ${cp2x.toFixed(3)} ${cp2y.toFixed(3)}, ${p2.x.toFixed(3)} ${p2.y.toFixed(3)}`
     }
-    paths.push(d)
-  }
+    pushSubdividedSegment(cursor, centers[centers.length - 1])
 
-  return { paths, displacedPoints }
+    // Compute normalized arc-length parameter u in [0, 1]
+    const cumLen: number[] = [0]
+    for (let i = 1; i < spine.length; i += 1) {
+      cumLen.push(
+        cumLen[i - 1] + Math.hypot(spine[i].x - spine[i - 1].x, spine[i].y - spine[i - 1].y),
+      )
+    }
+    const totalLen = cumLen[cumLen.length - 1] || 1
+
+    const bodyRadii: number[] = []
+    const midRadii: number[] = []
+    const highlightRadii: number[] = []
+    const shadowRadii: number[] = []
+
+    for (let i = 0; i < spine.length; i += 1) {
+      const u = cumLen[i] / totalLen
+      const baseHeadR = isFirstChunk ? 0.275 : 0.24
+      let r: number
+
+      if (isLastChunk) {
+        if (u < 0.58) {
+          r = baseHeadR - (u / 0.58) * 0.028
+        } else {
+          const tailU = (u - 0.58) / 0.42
+          const eased = tailU * tailU * (3 - 2 * tailU)
+          r = (baseHeadR - 0.028) * (1 - eased * 0.64)
+        }
+      } else {
+        r = baseHeadR - u * 0.03
+      }
+
+      if (ateRecently && isFirstChunk && u > 0.08 && u < 0.46) {
+        const bellyWave = Math.sin(((u - 0.08) / 0.38) * Math.PI)
+        r += bellyWave * 0.022
+      }
+
+      bodyRadii.push(r)
+      midRadii.push(Math.max(0.035, r * 0.8))
+      highlightRadii.push(Math.max(0.018, r * 0.34))
+      shadowRadii.push(r + 0.04)
+    }
+
+    // Evenly spaced organic segment bands strictly centered on the smooth spine
+    const segments: WormChunkGeometry['segments'] = []
+    const spacing = 0.52
+    for (let dist = spacing; dist <= totalLen - 0.36; dist += spacing) {
+      const idx = cumLen.findIndex((len) => len >= dist)
+      if (idx <= 0 || idx >= spine.length - 1) continue
+      const prev = spine[idx - 1]
+      const next = spine[idx + 1]
+      const angle = (Math.atan2(next.y - prev.y, next.x - prev.x) * 180) / Math.PI
+      segments.push({
+        key: `seg-${chunkIdx}-${dist.toFixed(2)}`,
+        x: spine[idx].x,
+        y: spine[idx].y,
+        angle,
+        radius: bodyRadii[idx],
+      })
+    }
+
+    return {
+      bodyPath: buildSmoothRibbonPath(spine, bodyRadii, 0, 0),
+      midPath: buildSmoothRibbonPath(spine, midRadii, -0.014, -0.02),
+      highlightPath: buildSmoothRibbonPath(spine, highlightRadii, -0.022, -0.048),
+      shadowPath: buildSmoothRibbonPath(spine, shadowRadii, 0, 0.042),
+      segments,
+    }
+  })
 }
 
 export function GameBoard({
@@ -286,54 +449,15 @@ export function GameBoard({
     }) ||
       nextBirdPositions.has(coordKey(head)))
 
-  const tail = state.worm.length > 1 ? state.worm[state.worm.length - 1] : null
-  const beforeTail = state.worm.length > 1 ? state.worm[state.worm.length - 2] : null
-  const tailJump =
-    tail && beforeTail
-      ? Math.abs(tail.x - beforeTail.x) + Math.abs(tail.y - beforeTail.y) > 1
-      : false
-  const tailAngle =
-    tail && beforeTail && !tailJump
-      ? (Math.atan2(tail.y - beforeTail.y, tail.x - beforeTail.x) * 180) / Math.PI
-      : 0
-
-  const bodyPoints = !tailJump && state.worm.length > 1 ? state.worm.slice(0, -1) : state.worm
-  const { paths: wormBodyPaths, displacedPoints } = useMemo(
-    () => buildCurvedWormPaths(bodyPoints, state.moves),
-    [bodyPoints, state.moves],
+  const ateRecently = Boolean(state.lastComboPoints && state.lastComboPoints > 0)
+  const wormChunks = useMemo(
+    () => buildUnifiedWormGeometry(state.worm, ateRecently),
+    [state.worm, ateRecently],
   )
-
-  const bodySegments = state.worm.slice(1, -1).map((segment, index) => {
-    const wormIndex = index + 1
-    const prev = state.worm[wormIndex - 1]
-    const next = state.worm[wormIndex + 1]
-    const isBreak =
-      Math.abs(prev.x - segment.x) + Math.abs(prev.y - segment.y) > 1 ||
-      Math.abs(next.x - segment.x) + Math.abs(next.y - segment.y) > 1
-    const dx = isBreak ? 1 : prev.x - next.x
-    const dy = isBreak ? 0 : prev.y - next.y
-    const angle = (Math.atan2(dy, dx) * 180) / Math.PI
-    const progress = state.worm.length > 2 ? wormIndex / (state.worm.length - 1) : 0.5
-    const radius = 0.145 - progress * 0.032
-    const displaced = displacedPoints.get(wormIndex)
-    return {
-      key: `${segment.x},${segment.y},${wormIndex}`,
-      cx: displaced ? displaced.x : segment.x + 0.5,
-      cy: displaced ? displaced.y : segment.y + 0.5,
-      angle,
-      radius,
-      pulseDelay: `${-wormIndex * 0.08}s`,
-    }
-  })
 
   const hx = head.x + 0.5
   const hy = head.y + 0.5
-  const ateRecently = Boolean(state.lastComboPoints && state.lastComboPoints > 0)
-  const headMoveClass = ateRecently
-    ? 'worm-head-ate-pop'
-    : headDirection === 'left' || headDirection === 'right'
-      ? 'worm-head-move-squash-x'
-      : 'worm-head-move-squash-y'
+  const headMoveClass = ateRecently ? 'worm-head-ate-pop' : 'worm-head-step'
 
   // Pupil look offset toward nearest apple or travel direction
   const lookDx = nearestApple
@@ -673,7 +797,7 @@ export function GameBoard({
             )
           })}
 
-          {/* Premium Multi-Layered SVG Worm + Ghost Optimal Trail */}
+          {/* Unified Seamless SVG Worm + Ghost Optimal Trail */}
           <svg
             className={`worm-path-overlay ${isFailed && state.failureCause === 'tail' ? 'worm-path-tail-bitten' : ''}`}
             aria-hidden="true"
@@ -681,21 +805,11 @@ export function GameBoard({
             preserveAspectRatio="none"
           >
             <defs>
-              <linearGradient id="worm-skin-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="#92f354" />
-                <stop offset="48%" stopColor="#45c84b" />
-                <stop offset="100%" stopColor="#208b36" />
-              </linearGradient>
-              <radialGradient id="worm-head-grad" cx="35%" cy="30%" r="72%">
-                <stop offset="0%" stopColor="#a7fa67" />
-                <stop offset="55%" stopColor="#48cb4c" />
-                <stop offset="100%" stopColor="#1e8232" />
+              <radialGradient id="worm-head-fill" cx="38%" cy="30%" r="72%">
+                <stop offset="0%" stopColor="#86ed5f" />
+                <stop offset="56%" stopColor="#4cd14f" />
+                <stop offset="100%" stopColor="#258e38" />
               </radialGradient>
-              <linearGradient id="worm-tail-grad" x1="0%" y1="0%" x2="100%" y2="0%">
-                <stop offset="0%" stopColor="#45c84b" />
-                <stop offset="65%" stopColor="#65dc56" />
-                <stop offset="100%" stopColor="#a0f76a" />
-              </linearGradient>
             </defs>
 
             {showPathReveal && (
@@ -709,160 +823,81 @@ export function GameBoard({
               </g>
             )}
 
-            {/* Grounded ambient contact shadow under worm */}
-            <g transform="translate(0, 0.045)" opacity="0.34">
-              {wormBodyPaths.map((d, idx) => (
-                <path
-                  key={`worm-drop-${idx}`}
-                  d={d}
-                  fill="none"
-                  stroke="#081f10"
-                  strokeWidth={0.62}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
+            {/* Grounded ambient contact shadow under entire unified worm */}
+            <g opacity="0.28">
+              {wormChunks.map((chunk, idx) => (
+                <path key={`worm-drop-${idx}`} d={chunk.shadowPath} fill="#071d0e" />
               ))}
-              <circle cx={hx} cy={hy} r="0.34" fill="#081f10" />
+              <circle cx={hx} cy={hy + 0.045} r="0.34" fill="#071d0e" />
             </g>
 
-            {/* Outer crisp dark forest-ink contour */}
-            {wormBodyPaths.map((d, idx) => (
-              <path
-                key={`worm-outline-${idx}`}
-                className="worm-path-shadow"
-                d={d}
-                strokeWidth={0.64}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            ))}
-            {tail && beforeTail && !tailJump && (
-              <g transform={`translate(${beforeTail.x + 0.5}, ${beforeTail.y + 0.5}) rotate(${tailAngle})`}>
-                <g className="worm-tail-wiggle">
-                  <path
-                    d="M 0 -0.32 C 0.34 -0.32 0.72 -0.22 1.04 -0.11 C 1.19 -0.065 1.26 -0.03 1.26 0 C 1.26 0.03 1.19 0.065 1.04 0.11 C 0.72 0.22 0.34 0.32 0 0.32 A 0.32 0.32 0 0 1 0 -0.32 Z"
-                    fill="#0d3d1c"
-                  />
-                </g>
-              </g>
-            )}
-            {tail && tailJump && (
-              <circle cx={tail.x + 0.5} cy={tail.y + 0.5} r="0.26" fill="#0d3d1c" />
-            )}
-
-            {/* Shaded emerald skin fill (body + tapered tail) */}
-            {wormBodyPaths.map((d, idx) => (
-              <path
-                key={`worm-body-${idx}`}
-                className="worm-path-body"
-                d={d}
-                stroke="url(#worm-skin-grad)"
-                strokeWidth={0.51}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            ))}
-            {tail && beforeTail && !tailJump && (
-              <g transform={`translate(${beforeTail.x + 0.5}, ${beforeTail.y + 0.5}) rotate(${tailAngle})`}>
-                <g className="worm-tail-wiggle">
-                  <path
-                    d="M 0 -0.255 C 0.34 -0.255 0.71 -0.165 1.02 -0.068 C 1.13 -0.03 1.2 -0.015 1.2 0 C 1.2 0.015 1.13 0.03 1.02 0.068 C 0.71 0.165 0.34 0.255 0 0.255 A 0.255 0.255 0 0 1 0 -0.255 Z"
-                    fill="url(#worm-tail-grad)"
-                  />
-                  {/* Tail rings + sunlit dorsal sheen */}
-                  <path
-                    d="M 0.34 -0.19 Q 0.38 0 0.34 0.19 M 0.66 -0.13 Q 0.7 0 0.66 0.13"
-                    fill="none"
-                    stroke="rgba(16, 78, 32, 0.26)"
-                    strokeWidth="0.032"
-                    strokeLinecap="round"
-                  />
-                  <path
-                    d="M 0.04 -0.04 Q 0.58 -0.03 1.08 -0.01"
-                    fill="none"
-                    stroke="rgba(220, 255, 148, 0.55)"
-                    strokeWidth="0.08"
-                    strokeLinecap="round"
-                  />
-                </g>
-              </g>
-            )}
-            {tail && tailJump && (
-              <circle cx={tail.x + 0.5} cy={tail.y + 0.5} r="0.2" fill="url(#worm-head-grad)" />
-            )}
-
-            {/* Glossy dorsal highlight + organic segment ribs & dappled spots */}
-            {wormBodyPaths.map((d, idx) => (
-              <path
-                key={`worm-shine-${idx}`}
-                className="worm-path-shine"
-                d={d}
-                strokeWidth={0.11}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            ))}
-            {bodySegments.map(({ key, cx, cy, angle, radius, pulseDelay }) => (
-              <g
-                key={key}
-                className="worm-body-segment"
-                style={{ animationDelay: pulseDelay }}
-                transform={`translate(${cx}, ${cy}) rotate(${angle})`}
-              >
+            {/* Unified Continuous Worm Body + Tapered Tail (One Seamless Skin) */}
+            {wormChunks.map((chunk, idx) => (
+              <g key={`worm-chunk-${idx}`} className="worm-unified-body">
+                {/* Crisp forest-ink outer contour matching head outline */}
                 <path
-                  d={`M -0.02 -${(radius * 1.45).toFixed(3)} Q 0.06 0 -0.02 ${(radius * 1.45).toFixed(3)}`}
-                  fill="none"
-                  stroke="rgba(14, 72, 29, 0.22)"
-                  strokeWidth="0.032"
+                  d={chunk.bodyPath}
+                  fill="#0e3b1b"
+                  stroke="#0e3b1b"
+                  strokeWidth={0.118}
+                  strokeLinejoin="round"
                   strokeLinecap="round"
                 />
-                <ellipse
-                  cx="0.04"
-                  cy="-0.05"
-                  rx={radius * 0.72}
-                  ry={radius * 0.88}
-                  fill="rgba(216, 255, 144, 0.42)"
-                />
+                {/* Shaded lower/belly rim */}
+                <path d={chunk.bodyPath} fill="#258e38" />
+                {/* Unified emerald midtone skin */}
+                <path d={chunk.midPath} fill="#4cd14f" />
+                {/* Continuous sunlit dorsal crown sheen */}
+                <path d={chunk.highlightPath} fill="#86ed5f" opacity="0.88" />
+                {/* Clean centered organic segment creases & soft dorsal sheen spots */}
+                {chunk.segments.map((seg, sIdx) => (
+                  <g
+                    key={seg.key}
+                    className="worm-body-segment"
+                    style={{ animationDelay: `${-sIdx * 0.14}s` }}
+                    transform={`translate(${seg.x.toFixed(3)}, ${seg.y.toFixed(3)}) rotate(${seg.angle.toFixed(1)})`}
+                  >
+                    <path
+                      d={`M -0.02 ${(-seg.radius * 0.72).toFixed(3)} Q 0.04 0 -0.02 ${(seg.radius * 0.72).toFixed(3)}`}
+                      fill="none"
+                      stroke="rgba(14, 68, 28, 0.22)"
+                      strokeWidth="0.024"
+                      strokeLinecap="round"
+                    />
+                    <ellipse
+                      cx="0"
+                      cy={(-seg.radius * 0.34).toFixed(3)}
+                      rx={(seg.radius * 0.42).toFixed(3)}
+                      ry={(seg.radius * 0.16).toFixed(3)}
+                      fill="rgba(222, 255, 166, 0.42)"
+                    />
+                  </g>
+                ))}
               </g>
             ))}
 
-            {/* Apple crunch sparkle burst when eating */}
+            {/* Apple crunch sparkle burst centered on head */}
             {ateRecently && (
-              <g key={`eat-burst-${state.moves}`} className="worm-eat-burst" transform={`translate(${hx}, ${hy})`}>
-                <circle cx="0" cy="0" r="0.44" fill="none" stroke="#ffe47a" strokeWidth="0.04" strokeDasharray="0.12 0.1" />
-                <circle cx="-0.36" cy="-0.28" r="0.045" fill="#fff3a8" />
-                <circle cx="0.38" cy="-0.24" r="0.04" fill="#ff9e82" />
-                <circle cx="0.28" cy="0.35" r="0.038" fill="#ffe47a" />
+              <g transform={`translate(${hx}, ${hy})`}>
+                <g key={`eat-burst-${state.moves}`} className="worm-eat-burst">
+                  <circle
+                    cx="0"
+                    cy="0"
+                    r="0.45"
+                    fill="none"
+                    stroke="#ffe47a"
+                    strokeWidth="0.036"
+                    strokeDasharray="0.11 0.11"
+                  />
+                  <circle cx="-0.36" cy="-0.28" r="0.044" fill="#fff4b0" />
+                  <circle cx="0.38" cy="-0.24" r="0.04" fill="#ff9e82" />
+                  <circle cx="0.28" cy="0.35" r="0.038" fill="#ffe47a" />
+                </g>
               </g>
             )}
 
-            {/* Sculpted Expressive Worm Head */}
+            {/* Sculpted Expressive Worm Head (Matching Skin, Proportions & Outline) */}
             <g transform={`translate(${hx}, ${hy})`}>
-              {!isFailed && (
-                <g
-                  transform={
-                    headDirection === 'down'
-                      ? 'scale(1, -1)'
-                      : headDirection === 'left'
-                        ? 'scale(-1, 1)'
-                        : undefined
-                  }
-                >
-                  <path
-                    className="worm-tongue"
-                    d={
-                      headDirection === 'up' || headDirection === 'down'
-                        ? 'M 0 -0.35 L 0 -0.47 M 0 -0.47 L -0.05 -0.52 M 0 -0.47 L 0.05 -0.52'
-                        : 'M 0.35 0 L 0.47 0 M 0.47 0 L 0.52 -0.05 M 0.47 0 L 0.52 0.05'
-                    }
-                    fill="none"
-                    stroke="#f26052"
-                    strokeWidth="0.038"
-                    strokeLinecap="round"
-                  />
-                </g>
-              )}
-
               <g
                 key={`head-${state.moves}-${state.worm.length}`}
                 className={`worm-svg-head ${headMoveClass}`}
@@ -871,45 +906,45 @@ export function GameBoard({
                   <g transform={headDirection === 'down' ? 'scale(1, -1)' : undefined}>
                     {/* Cute bouncy crown feelers */}
                     <path
-                      d="M -0.14 -0.30 Q -0.20 -0.42 -0.11 -0.43 M 0.14 -0.30 Q 0.20 -0.42 0.11 -0.43"
+                      d="M -0.14 -0.30 Q -0.19 -0.40 -0.10 -0.41 M 0.14 -0.30 Q 0.19 -0.40 0.10 -0.41"
                       fill="none"
-                      stroke="#0d3d1c"
-                      strokeWidth="0.045"
+                      stroke="#0e3b1b"
+                      strokeWidth="0.042"
                       strokeLinecap="round"
                     />
-                    <circle cx="-0.11" cy="-0.43" r="0.045" fill="#9ff960" stroke="#0d3d1c" strokeWidth="0.025" />
-                    <circle cx="0.11" cy="-0.43" r="0.045" fill="#9ff960" stroke="#0d3d1c" strokeWidth="0.025" />
+                    <circle cx="-0.10" cy="-0.41" r="0.044" fill="#a6fa68" stroke="#0e3b1b" strokeWidth="0.025" />
+                    <circle cx="0.10" cy="-0.41" r="0.044" fill="#a6fa68" stroke="#0e3b1b" strokeWidth="0.025" />
 
-                    {/* Head silhouette */}
+                    {/* Head silhouette with exact matching #0e3b1b outline & unified emerald skin */}
                     <ellipse
                       cx="0"
                       cy="0"
-                      rx="0.35"
+                      rx="0.355"
                       ry="0.34"
-                      fill="url(#worm-head-grad)"
-                      stroke="#0d3d1c"
-                      strokeWidth="0.062"
+                      fill="url(#worm-head-fill)"
+                      stroke="#0e3b1b"
+                      strokeWidth="0.059"
                     />
                     <ellipse
-                      cx="-0.09"
+                      cx="-0.08"
                       cy="-0.17"
-                      rx="0.13"
-                      ry="0.05"
-                      fill="rgba(222, 255, 160, 0.58)"
+                      rx="0.135"
+                      ry="0.048"
+                      fill="rgba(226, 255, 170, 0.56)"
                     />
 
                     {isFailed ? (
                       <>
                         <path
-                          d="M -0.19 -0.14 L -0.08 -0.03 M -0.08 -0.14 L -0.19 -0.03"
-                          stroke="#10361b"
-                          strokeWidth="0.044"
+                          d="M -0.19 -0.13 L -0.08 -0.02 M -0.08 -0.13 L -0.19 -0.02"
+                          stroke="#0e3b1b"
+                          strokeWidth="0.042"
                           strokeLinecap="round"
                         />
                         <path
-                          d="M 0.08 -0.14 L 0.19 -0.03 M 0.19 -0.14 L 0.08 -0.03"
-                          stroke="#10361b"
-                          strokeWidth="0.044"
+                          d="M 0.08 -0.13 L 0.19 -0.02 M 0.19 -0.13 L 0.08 -0.02"
+                          stroke="#0e3b1b"
+                          strokeWidth="0.042"
                           strokeLinecap="round"
                         />
                       </>
@@ -918,15 +953,15 @@ export function GameBoard({
                         <path
                           d="M -0.20 -0.07 Q -0.13 -0.17 -0.06 -0.07"
                           fill="none"
-                          stroke="#10361b"
-                          strokeWidth="0.045"
+                          stroke="#0e3b1b"
+                          strokeWidth="0.044"
                           strokeLinecap="round"
                         />
                         <path
                           d="M 0.06 -0.07 Q 0.13 -0.17 0.20 -0.07"
                           fill="none"
-                          stroke="#10361b"
-                          strokeWidth="0.045"
+                          stroke="#0e3b1b"
+                          strokeWidth="0.044"
                           strokeLinecap="round"
                         />
                       </>
@@ -934,80 +969,95 @@ export function GameBoard({
                       <g className="worm-eye-blink">
                         <circle
                           cx="-0.135"
-                          cy="-0.09"
-                          r={isNearApple || isNearDanger ? 0.108 : 0.094}
-                          fill="#fffef7"
-                          stroke="#114020"
+                          cy="-0.085"
+                          r={isNearApple || isNearDanger ? 0.108 : 0.095}
+                          fill="#fffef8"
+                          stroke="#0e3b1b"
                           strokeWidth="0.032"
                         />
                         <circle
                           cx="0.135"
-                          cy="-0.09"
-                          r={isNearApple || isNearDanger ? 0.108 : 0.094}
-                          fill="#fffef7"
-                          stroke="#114020"
+                          cy="-0.085"
+                          r={isNearApple || isNearDanger ? 0.108 : 0.095}
+                          fill="#fffef8"
+                          stroke="#0e3b1b"
                           strokeWidth="0.032"
                         />
                         <circle
                           cx={-0.135 + lookDx}
-                          cy={-0.105 + (headDirection === 'down' ? -lookDy : lookDy)}
-                          r={isNearDanger ? 0.038 : 0.05}
-                          fill="#12341c"
+                          cy={-0.098 + (headDirection === 'down' ? -lookDy : lookDy)}
+                          r={isNearDanger ? 0.038 : 0.052}
+                          fill="#10321a"
                         />
                         <circle
                           cx={0.135 + lookDx}
-                          cy={-0.105 + (headDirection === 'down' ? -lookDy : lookDy)}
-                          r={isNearDanger ? 0.038 : 0.05}
-                          fill="#12341c"
+                          cy={-0.098 + (headDirection === 'down' ? -lookDy : lookDy)}
+                          r={isNearDanger ? 0.038 : 0.052}
+                          fill="#10321a"
                         />
                         <circle
-                          cx={-0.15 + lookDx}
-                          cy={-0.128 + (headDirection === 'down' ? -lookDy : lookDy)}
-                          r="0.02"
+                          cx={-0.152 + lookDx}
+                          cy={-0.122 + (headDirection === 'down' ? -lookDy : lookDy)}
+                          r="0.022"
                           fill="#ffffff"
                         />
                         <circle
-                          cx={0.12 + lookDx}
-                          cy={-0.128 + (headDirection === 'down' ? -lookDy : lookDy)}
-                          r="0.02"
+                          cx={0.118 + lookDx}
+                          cy={-0.122 + (headDirection === 'down' ? -lookDy : lookDy)}
+                          r="0.022"
+                          fill="#ffffff"
+                        />
+                        <circle
+                          cx={-0.118 + lookDx}
+                          cy={-0.082 + (headDirection === 'down' ? -lookDy : lookDy)}
+                          r="0.01"
+                          fill="#ffffff"
+                        />
+                        <circle
+                          cx={0.152 + lookDx}
+                          cy={-0.082 + (headDirection === 'down' ? -lookDy : lookDy)}
+                          r="0.01"
                           fill="#ffffff"
                         />
                         {isNearDanger && (
                           <>
-                            <path d="M -0.21 -0.21 L -0.07 -0.18" stroke="#10361b" strokeWidth="0.03" strokeLinecap="round" />
-                            <path d="M 0.21 -0.21 L 0.07 -0.18" stroke="#10361b" strokeWidth="0.03" strokeLinecap="round" />
+                            <path d="M -0.21 -0.205 L -0.07 -0.175" stroke="#0e3b1b" strokeWidth="0.03" strokeLinecap="round" />
+                            <path d="M 0.21 -0.205 L 0.07 -0.175" stroke="#0e3b1b" strokeWidth="0.03" strokeLinecap="round" />
                           </>
                         )}
                       </g>
                     )}
 
-                    <circle cx="-0.215" cy="0.065" r="0.055" fill="rgba(255, 122, 98, 0.62)" />
-                    <circle cx="0.215" cy="0.065" r="0.055" fill="rgba(255, 122, 98, 0.62)" />
+                    <circle cx="-0.22" cy="0.068" r="0.054" fill="rgba(255, 126, 104, 0.56)" />
+                    <circle cx="0.22" cy="0.068" r="0.054" fill="rgba(255, 126, 104, 0.56)" />
 
                     {isFailed || isNearDanger ? (
                       <path
-                        d="M -0.09 0.15 Q 0 0.08 0.09 0.15"
+                        d="M -0.085 0.15 Q 0 0.085 0.085 0.15"
                         fill="none"
-                        stroke="#10361b"
-                        strokeWidth="0.04"
+                        stroke="#0e3b1b"
+                        strokeWidth="0.038"
                         strokeLinecap="round"
                       />
                     ) : isNearApple ? (
-                      <ellipse
-                        cx="0"
-                        cy="0.11"
-                        rx="0.075"
-                        ry="0.062"
-                        fill="#a52922"
-                        stroke="#10361b"
-                        strokeWidth="0.028"
-                      />
+                      <>
+                        <ellipse
+                          cx="0"
+                          cy="0.11"
+                          rx="0.076"
+                          ry="0.062"
+                          fill="#8f201b"
+                          stroke="#0e3b1b"
+                          strokeWidth="0.026"
+                        />
+                        <ellipse cx="0" cy="0.135" rx="0.044" ry="0.022" fill="#ff8f82" />
+                      </>
                     ) : (
                       <path
-                        d="M -0.095 0.09 Q 0 0.175 0.095 0.09"
+                        d="M -0.095 0.088 Q 0 0.17 0.095 0.088"
                         fill="none"
-                        stroke="#10361b"
-                        strokeWidth="0.04"
+                        stroke="#0e3b1b"
+                        strokeWidth="0.038"
                         strokeLinecap="round"
                       />
                     )}
@@ -1016,45 +1066,45 @@ export function GameBoard({
                   <g transform={headDirection === 'left' ? 'scale(-1, 1)' : undefined}>
                     {/* Cute crown feelers */}
                     <path
-                      d="M -0.05 -0.32 Q -0.02 -0.44 0.07 -0.42 M -0.15 -0.28 Q -0.19 -0.39 -0.10 -0.39"
+                      d="M -0.04 -0.32 Q 0 -0.42 0.08 -0.40 M -0.14 -0.28 Q -0.18 -0.38 -0.09 -0.38"
                       fill="none"
-                      stroke="#0d3d1c"
-                      strokeWidth="0.042"
+                      stroke="#0e3b1b"
+                      strokeWidth="0.04"
                       strokeLinecap="round"
                     />
-                    <circle cx="0.07" cy="-0.42" r="0.042" fill="#9ff960" stroke="#0d3d1c" strokeWidth="0.025" />
-                    <circle cx="-0.10" cy="-0.39" r="0.038" fill="#9ff960" stroke="#0d3d1c" strokeWidth="0.025" />
+                    <circle cx="0.08" cy="-0.40" r="0.042" fill="#a6fa68" stroke="#0e3b1b" strokeWidth="0.025" />
+                    <circle cx="-0.09" cy="-0.38" r="0.038" fill="#a6fa68" stroke="#0e3b1b" strokeWidth="0.025" />
 
-                    {/* Head silhouette */}
+                    {/* Head silhouette with exact matching #0e3b1b outline & unified emerald skin */}
                     <ellipse
                       cx="0"
                       cy="0"
-                      rx="0.35"
+                      rx="0.355"
                       ry="0.34"
-                      fill="url(#worm-head-grad)"
-                      stroke="#0d3d1c"
-                      strokeWidth="0.062"
+                      fill="url(#worm-head-fill)"
+                      stroke="#0e3b1b"
+                      strokeWidth="0.059"
                     />
                     <ellipse
                       cx="-0.07"
                       cy="-0.17"
-                      rx="0.13"
+                      rx="0.135"
                       ry="0.048"
-                      fill="rgba(222, 255, 160, 0.58)"
+                      fill="rgba(226, 255, 170, 0.56)"
                     />
 
                     {isFailed ? (
                       <>
                         <path
-                          d="M -0.11 -0.14 L 0 -0.03 M 0 -0.14 L -0.11 -0.03"
-                          stroke="#10361b"
-                          strokeWidth="0.044"
+                          d="M -0.11 -0.13 L 0 -0.02 M 0 -0.13 L -0.11 -0.02"
+                          stroke="#0e3b1b"
+                          strokeWidth="0.042"
                           strokeLinecap="round"
                         />
                         <path
-                          d="M 0.11 -0.14 L 0.22 -0.03 M 0.22 -0.14 L 0.11 -0.03"
-                          stroke="#10361b"
-                          strokeWidth="0.044"
+                          d="M 0.11 -0.13 L 0.22 -0.02 M 0.22 -0.13 L 0.11 -0.02"
+                          stroke="#0e3b1b"
+                          strokeWidth="0.042"
                           strokeLinecap="round"
                         />
                       </>
@@ -1063,15 +1113,15 @@ export function GameBoard({
                         <path
                           d="M -0.09 -0.07 Q -0.02 -0.16 0.05 -0.07"
                           fill="none"
-                          stroke="#10361b"
-                          strokeWidth="0.045"
+                          stroke="#0e3b1b"
+                          strokeWidth="0.044"
                           strokeLinecap="round"
                         />
                         <path
-                          d="M 0.11 -0.07 Q 0.17 -0.16 0.24 -0.07"
+                          d="M 0.11 -0.07 Q 0.175 -0.16 0.24 -0.07"
                           fill="none"
-                          stroke="#10361b"
-                          strokeWidth="0.045"
+                          stroke="#0e3b1b"
+                          strokeWidth="0.044"
                           strokeLinecap="round"
                         />
                       </>
@@ -1079,66 +1129,71 @@ export function GameBoard({
                       <g className="worm-eye-blink">
                         <circle
                           cx="-0.035"
-                          cy="-0.09"
-                          r={isNearApple || isNearDanger ? 0.108 : 0.094}
-                          fill="#fffef7"
-                          stroke="#114020"
+                          cy="-0.085"
+                          r={isNearApple || isNearDanger ? 0.108 : 0.095}
+                          fill="#fffef8"
+                          stroke="#0e3b1b"
                           strokeWidth="0.032"
                         />
                         <circle
                           cx="0.155"
-                          cy="-0.08"
-                          r={isNearApple || isNearDanger ? 0.104 : 0.09}
-                          fill="#fffef7"
-                          stroke="#114020"
+                          cy="-0.075"
+                          r={isNearApple || isNearDanger ? 0.104 : 0.091}
+                          fill="#fffef8"
+                          stroke="#0e3b1b"
                           strokeWidth="0.032"
                         />
                         <circle
                           cx={-0.02 + Math.abs(lookDx)}
-                          cy={-0.09 + lookDy}
-                          r={isNearDanger ? 0.038 : 0.05}
-                          fill="#12341c"
+                          cy={-0.085 + lookDy}
+                          r={isNearDanger ? 0.038 : 0.052}
+                          fill="#10321a"
                         />
                         <circle
                           cx={0.17 + Math.abs(lookDx)}
-                          cy={-0.08 + lookDy}
-                          r={isNearDanger ? 0.038 : 0.048}
-                          fill="#12341c"
+                          cy={-0.075 + lookDy}
+                          r={isNearDanger ? 0.038 : 0.049}
+                          fill="#10321a"
                         />
-                        <circle cx={-0.035 + Math.abs(lookDx)} cy={-0.115 + lookDy} r="0.02" fill="#ffffff" />
-                        <circle cx={0.155 + Math.abs(lookDx)} cy={-0.105 + lookDy} r="0.02" fill="#ffffff" />
+                        <circle cx={-0.036 + Math.abs(lookDx)} cy={-0.112 + lookDy} r="0.022" fill="#ffffff" />
+                        <circle cx={0.154 + Math.abs(lookDx)} cy={-0.102 + lookDy} r="0.021" fill="#ffffff" />
+                        <circle cx={-0.004 + Math.abs(lookDx)} cy={-0.072 + lookDy} r="0.01" fill="#ffffff" />
+                        <circle cx={0.184 + Math.abs(lookDx)} cy={-0.064 + lookDy} r="0.01" fill="#ffffff" />
                         {isNearDanger && (
-                          <path d="M -0.09 -0.21 L 0.22 -0.18" stroke="#10361b" strokeWidth="0.03" strokeLinecap="round" />
+                          <path d="M -0.09 -0.205 L 0.22 -0.175" stroke="#0e3b1b" strokeWidth="0.03" strokeLinecap="round" />
                         )}
                       </g>
                     )}
 
-                    <circle cx="-0.125" cy="0.095" r="0.056" fill="rgba(255, 122, 98, 0.62)" />
+                    <circle cx="-0.125" cy="0.095" r="0.054" fill="rgba(255, 126, 104, 0.56)" />
 
                     {isFailed || isNearDanger ? (
                       <path
-                        d="M 0.04 0.145 Q 0.135 0.075 0.23 0.145"
+                        d="M 0.045 0.145 Q 0.14 0.08 0.23 0.145"
                         fill="none"
-                        stroke="#10361b"
-                        strokeWidth="0.04"
+                        stroke="#0e3b1b"
+                        strokeWidth="0.038"
                         strokeLinecap="round"
                       />
                     ) : isNearApple ? (
-                      <ellipse
-                        cx="0.155"
-                        cy="0.105"
-                        rx="0.075"
-                        ry="0.062"
-                        fill="#a52922"
-                        stroke="#10361b"
-                        strokeWidth="0.028"
-                      />
+                      <>
+                        <ellipse
+                          cx="0.155"
+                          cy="0.105"
+                          rx="0.076"
+                          ry="0.062"
+                          fill="#8f201b"
+                          stroke="#0e3b1b"
+                          strokeWidth="0.026"
+                        />
+                        <ellipse cx="0.155" cy="0.13" rx="0.044" ry="0.022" fill="#ff8f82" />
+                      </>
                     ) : (
                       <path
-                        d="M 0.04 0.09 Q 0.145 0.17 0.24 0.08"
+                        d="M 0.045 0.088 Q 0.145 0.168 0.24 0.082"
                         fill="none"
-                        stroke="#10361b"
-                        strokeWidth="0.04"
+                        stroke="#0e3b1b"
+                        strokeWidth="0.038"
                         strokeLinecap="round"
                       />
                     )}

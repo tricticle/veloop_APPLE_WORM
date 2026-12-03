@@ -1374,71 +1374,39 @@ input:focus-visible {
   pointer-events: none;
 }
 
-.worm-path-shadow,
-.worm-path-body,
-.worm-path-shine {
-  fill: none;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.worm-path-shadow {
-  stroke: #0d3d1c;
-}
-
-.worm-path-shine {
-  stroke: rgba(218, 255, 148, 0.48);
-}
-
 .worm-svg-head {
-  transform-box: view-box;
-  transform-origin: 0px 0px;
-}
-
-.worm-tail-wiggle {
-  transform-box: view-box;
-  transform-origin: 0px 0px;
-  animation: tail-wiggle 2.1s ease-in-out infinite;
-}
-
-.worm-tongue {
   transform-box: fill-box;
   transform-origin: center;
-  animation: worm-tongue-flick 2.8s ease-in-out infinite;
 }
 
 .worm-body-segment {
   transform-box: fill-box;
   transform-origin: center;
-  animation: worm-segment-pulse 1.8s ease-in-out infinite;
+  animation: worm-segment-pulse 2.2s ease-in-out infinite;
 }
 
-.worm-head-move-squash-x {
-  animation: head-squash-x 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.worm-head-move-squash-y {
-  animation: head-squash-y 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.worm-head-step {
+  animation: head-step 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .worm-head-ate-pop {
-  animation: head-ate-pop 300ms cubic-bezier(0.2, 1.38, 0.4, 1) both;
+  animation: head-ate-pop 260ms cubic-bezier(0.22, 1.35, 0.4, 1) both;
 }
 
 .worm-eat-burst {
-  transform-box: view-box;
-  transform-origin: 0px 0px;
+  transform-box: fill-box;
+  transform-origin: center;
   animation: eat-burst-pop 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .worm-eye-blink {
   transform-box: fill-box;
   transform-origin: center;
-  animation: worm-blink 4.2s ease-in-out infinite;
+  animation: worm-blink 4.4s ease-in-out infinite;
 }
 
-.worm-path-tail-bitten .worm-path-body {
-  filter: drop-shadow(0 0 0.14px rgba(255, 102, 62, 0.95));
+.worm-path-tail-bitten .worm-unified-body {
+  filter: drop-shadow(0 0 0.12px rgba(255, 102, 62, 0.92));
 }
 
 .game-board-failed {
@@ -3416,14 +3384,8 @@ input:focus-visible {
   47% { transform: scaleY(0.12); }
 }
 
-@keyframes worm-tongue-flick {
-  0%, 72%, 100% { opacity: 0; transform: scaleX(0.4); }
-  76%, 88% { opacity: 1; transform: scaleX(1); }
-  82% { opacity: 0.7; transform: scaleX(0.75); }
-}
-
 @keyframes worm-segment-pulse {
-  0%, 100% { opacity: 0.94; }
+  0%, 100% { opacity: 0.88; }
   50% { opacity: 1; }
 }
 
@@ -3477,30 +3439,20 @@ input:focus-visible {
   50% { transform: rotate(-20deg); }
 }
 
-@keyframes tail-wiggle {
-  0%, 100% { transform: rotate(-4deg); }
-  50% { transform: rotate(4deg); }
-}
-
-@keyframes head-squash-x {
-  0% { transform: scale(1.08, 0.92); }
-  100% { transform: scale(1, 1); }
-}
-
-@keyframes head-squash-y {
-  0% { transform: scale(0.92, 1.08); }
-  100% { transform: scale(1, 1); }
+@keyframes head-step {
+  0% { transform: scale(0.96); }
+  100% { transform: scale(1); }
 }
 
 @keyframes head-ate-pop {
-  0% { transform: scale(0.84); }
-  55% { transform: scale(1.18); }
+  0% { transform: scale(0.95); }
+  52% { transform: scale(1.07); }
   100% { transform: scale(1); }
 }
 
 @keyframes eat-burst-pop {
-  0% { opacity: 1; transform: scale(0.5); }
-  100% { opacity: 0; transform: scale(1.35); }
+  0% { opacity: 1; transform: scale(0.58); }
+  100% { opacity: 0; transform: scale(1.28); }
 }
 
 @keyframes board-rewind-flash {
@@ -3810,13 +3762,10 @@ input:focus-visible {
   .bird-head-tilt,
   .bird-wing-flutter,
   .bird-eye-blink,
-  .worm-tail-wiggle,
-  .worm-head-move-squash-x,
-  .worm-head-move-squash-y,
+  .worm-head-step,
   .worm-head-ate-pop,
   .worm-eat-burst,
   .worm-eye-blink,
-  .worm-tongue,
   .worm-body-segment,
   .board-rewind,
   .board-reset-pulse,
