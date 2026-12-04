@@ -362,9 +362,9 @@ export function GameBoard({
       if (availW <= 0 || availH <= 0) return
 
       // Account for board-frame padding + border (~20px total horizontal/vertical chrome)
-      const chrome = 20
-      const maxInnerW = Math.max(180, availW - chrome)
-      const maxInnerH = Math.max(150, availH - chrome)
+      const chrome = 18
+      const maxInnerW = Math.max(120, availW - chrome)
+      const maxInnerH = Math.max(100, availH - chrome)
       const aspect = level.grid.columns / level.grid.rows
 
       const innerW = Math.min(maxInnerW, maxInnerH * aspect)
@@ -1218,10 +1218,10 @@ export function GameBoard({
             </div>
           )}
         </div>
-
-        {resultOverlay}
-        {pauseOverlay}
       </div>
+
+      {resultOverlay}
+      {pauseOverlay}
     </div>
   )
 }

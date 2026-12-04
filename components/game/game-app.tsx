@@ -1237,18 +1237,16 @@ export function GameApp({
                   )
                 }
                 resultOverlay={
-                  (isFailed || (isFinished && completion)) && (
+                  (isFailed || (isFinished && completion && !showPathReveal)) && (
                     <section
-                      className={`board-result-overlay ${isFailed ? 'board-result-failed' : 'board-result-complete'} ${showPathReveal && isFinished ? 'board-result-compact' : ''}`}
+                      className={`board-result-overlay ${isFailed ? 'board-result-failed' : 'board-result-complete'}`}
                       role="region"
                       aria-live="polite"
                       aria-labelledby="board-result-title"
                     >
-                      {!showPathReveal && (
-                        <span className="board-result-emblem">
-                          <Sparkles aria-hidden="true" />
-                        </span>
-                      )}
+                      <span className="board-result-emblem">
+                        <Sparkles aria-hidden="true" />
+                      </span>
                       {isFinished && completion && (
                         <div
                           className="result-stars"
@@ -1272,19 +1270,17 @@ export function GameApp({
                             ? '3★ Shortcut mastered!'
                             : 'Maze cleared!'}
                       </h3>
-                      {!showPathReveal && (
-                        <p>
-                          {isFailed
-                            ? failureStory?.description ??
-                              game.feedback ??
-                              'Undo a step or give this maze another try.'
-                            : completion && completion.stars < 3
-                              ? `You found ${completion.stars}★ route — can you find the 3★ one?`
-                              : level.id < unlockedThrough
-                                ? 'Brilliant trail-finding. Ready for the next puzzle?'
-                                : 'You reached the end of the trail!'}
-                        </p>
-                      )}
+                      <p>
+                        {isFailed
+                          ? failureStory?.description ??
+                            game.feedback ??
+                            'Undo a step or give this maze another try.'
+                          : completion && completion.stars < 3
+                            ? `You found ${completion.stars}★ route — can you find the 3★ one?`
+                            : level.id < unlockedThrough
+                              ? 'Brilliant trail-finding. Ready for the next puzzle?'
+                              : 'You reached the end of the trail!'}
+                      </p>
                       {isFinished && completion && (
                         <span className="board-result-moves">
                           {game.moves} {game.moves === 1 ? 'move' : 'moves'} ·{' '}
@@ -1295,14 +1291,14 @@ export function GameApp({
                               : '1★ safe route'}
                         </span>
                       )}
-                      {isFinished && completion && !showPathReveal && (
+                      {isFinished && completion && (
                         <span className="board-result-reward">
                           {completion.rewardCoins > 0
                             ? `+${completion.rewardCoins} acorns · ${game.score.toLocaleString()} pts`
                             : `${game.score.toLocaleString()} trail points`}
                         </span>
                       )}
-                      {!user && isFinished && !showPathReveal && (
+                      {!user && isFinished && (
                         <Link href="/sign-up" className="board-result-save-link">
                           Save this run <ArrowUpRight aria-hidden="true" />
                         </Link>
@@ -1347,17 +1343,9 @@ export function GameApp({
                               type="button"
                               size="sm"
                               variant="ghost"
-                              onClick={() => setShowPathReveal((v) => !v)}
+                              onClick={() => setShowPathReveal(true)}
                             >
-                              {showPathReveal ? (
-                                <>
-                                  <EyeOff data-icon="inline-start" aria-hidden="true" /> Hide path
-                                </>
-                              ) : (
-                                <>
-                                  <Eye data-icon="inline-start" aria-hidden="true" /> Compare 3★ path
-                                </>
-                              )}
+                              <Eye data-icon="inline-start" aria-hidden="true" /> Compare 3★ path
                             </Button>
                           </>
                         )}
@@ -1370,20 +1358,62 @@ export function GameApp({
 
             {/* Bottom Control Deck (Thumb-Ergonomic on Mobile, Sleek Strip on Desktop) */}
             <div className="arena-controls-deck">
-              <GameControls
-                disabled={movementDisabled}
-                busy={isBusy}
-                canUndo={history.length > 0 || isFailed}
-                isPaused={isPaused}
-                isFullscreen={isFullscreen}
-                hintDirection={hintDirection}
-                onMove={handleMove}
-                onUndo={handleUndo}
-                onHint={showHint}
-                onPauseToggle={togglePause}
-                onRestart={restartLevel}
-                onFullscreenToggle={toggleFullscreen}
-              />
+              {isFinished && completion && showPathReveal ? (
+                <section className="path-reveal-bar" aria-label="Path comparison">
+                  <div className="path-reveal-meta">
+                    <span className="path-reveal-summary">
+                      <Star aria-hidden="true" />
+                      {completion.stars}★ · {game.moves} moves · {game.score.toLocaleString()} pts
+                    </span>
+                    <div className="path-reveal-legend">
+                      <span className="path-legend-chip path-legend-you">
+                        <i aria-hidden="true" /> You ({game.moves})
+                      </span>
+                      <span className="path-legend-chip path-legend-best">
+                        <i aria-hidden="true" /> 3★ par (≤{starThresholds.threeStars})
+                      </span>
+                    </div>
+                  </div>
+                  <div className="path-reveal-actions">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setShowPathReveal(false)}
+                    >
+                      <EyeOff data-icon="inline-start" aria-hidden="true" /> Hide path
+                    </Button>
+                    <Button type="button" size="sm" variant="outline" onClick={restartLevel}>
+                      <RotateCcw data-icon="inline-start" aria-hidden="true" />{' '}
+                      {completion.stars < 3 ? 'Retry 3★' : 'Replay'}
+                    </Button>
+                    {level.id < unlockedThrough ? (
+                      <Button type="button" size="sm" onClick={() => selectLevel(level.id + 1)}>
+                        Next <ChevronRight data-icon="inline-end" aria-hidden="true" />
+                      </Button>
+                    ) : (
+                      <Button type="button" size="sm" onClick={() => setActiveView('levels')}>
+                        Levels <ChevronRight data-icon="inline-end" aria-hidden="true" />
+                      </Button>
+                    )}
+                  </div>
+                </section>
+              ) : (
+                <GameControls
+                  disabled={movementDisabled}
+                  busy={isBusy}
+                  canUndo={history.length > 0 || isFailed}
+                  isPaused={isPaused}
+                  isFullscreen={isFullscreen}
+                  hintDirection={hintDirection}
+                  onMove={handleMove}
+                  onUndo={handleUndo}
+                  onHint={showHint}
+                  onPauseToggle={togglePause}
+                  onRestart={restartLevel}
+                  onFullscreenToggle={toggleFullscreen}
+                />
+              )}
             </div>
           </div>
 
