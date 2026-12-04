@@ -257,6 +257,7 @@ export function GameApp({
   const [isPaused, setIsPaused] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [mobileGuideOpen, setMobileGuideOpen] = useState(false)
+  const [mobileAuthOpen, setMobileAuthOpen] = useState(false)
   const [hintDirection, setHintDirection] = useState<Direction | null>(null)
   const [isBusy, setIsBusy] = useState(false)
   const [notice, setNotice] = useState('')
@@ -590,6 +591,11 @@ export function GameApp({
       }
       if (event.isComposing || event.keyCode === 229) return
 
+      if (event.key === 'Escape' && mobileAuthOpen) {
+        setMobileAuthOpen(false)
+        return
+      }
+
       if (activeView === 'adventure') {
         if (event.key === 'Escape' || event.key === 'p' || event.key === 'P') {
           if (mobileGuideOpen) {
@@ -651,6 +657,7 @@ export function GameApp({
     isFailed,
     isFinished,
     isPaused,
+    mobileAuthOpen,
     mobileGuideOpen,
     restartLevel,
     showHint,
@@ -1013,6 +1020,7 @@ export function GameApp({
               onClick={() => {
                 setIsPaused(false)
                 setMobileGuideOpen(false)
+                setMobileAuthOpen(false)
                 setActiveView(key)
               }}
             >
@@ -1050,15 +1058,30 @@ export function GameApp({
               </Button>
             </>
           ) : (
-            <Link
-              href="/sign-up"
-              className="create-account-link"
-              aria-label="Create an account to save progress"
-            >
-              <UserRound aria-hidden="true" />
-              <span>Save</span>
-              <ArrowUpRight aria-hidden="true" />
-            </Link>
+            <>
+              <Link
+                href="/sign-up"
+                className="create-account-link"
+                aria-label="Create an account to save progress"
+              >
+                <UserRound aria-hidden="true" />
+                <span>Save</span>
+                <ArrowUpRight aria-hidden="true" />
+              </Link>
+              <button
+                type="button"
+                className="mobile-account-trigger"
+                aria-label="Sign in or create an account"
+                aria-expanded={mobileAuthOpen}
+                onClick={() => {
+                  setMobileGuideOpen(false)
+                  setMobileAuthOpen(true)
+                }}
+              >
+                <UserRound aria-hidden="true" />
+                <span>Account</span>
+              </button>
+            </>
           )}
         </div>
       </header>
@@ -1543,6 +1566,57 @@ export function GameApp({
             </Link>
           </footer>
         </main>
+      )}
+
+      {mobileAuthOpen && !user && (
+        <div
+          className="mobile-auth-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mobile-auth-title"
+          onClick={() => setMobileAuthOpen(false)}
+        >
+          <div className="mobile-auth-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="mobile-guide-handle" aria-hidden="true" />
+            <div className="mobile-guide-header">
+              <div>
+                <span className="card-kicker">Player account</span>
+                <h2 id="mobile-auth-title">Save your trail progress</h2>
+              </div>
+              <button
+                type="button"
+                className="mobile-guide-close"
+                aria-label="Close account options"
+                onClick={() => setMobileAuthOpen(false)}
+              >
+                <X aria-hidden="true" />
+              </button>
+            </div>
+            <p className="mobile-auth-copy">
+              Sign in to continue your saved run or create a new account to keep your stars, scores,
+              and acorns.
+            </p>
+            <div className="mobile-auth-actions">
+              <Link
+                href="/sign-up"
+                className="mobile-auth-primary"
+                onClick={() => setMobileAuthOpen(false)}
+              >
+                <UserRound aria-hidden="true" />
+                <span>Create new account</span>
+                <ArrowUpRight aria-hidden="true" />
+              </Link>
+              <Link
+                href="/sign-in"
+                className="mobile-auth-secondary"
+                onClick={() => setMobileAuthOpen(false)}
+              >
+                <span>Sign in to existing account</span>
+                <ArrowUpRight aria-hidden="true" />
+              </Link>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )
