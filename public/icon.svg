@@ -1,26 +1,73 @@
 <svg width="180" height="180" viewBox="0 0 180 180" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <style>
-    @media (prefers-color-scheme: light) {
-      .background { fill: black; }
-      .foreground { fill: white; }
-    }
-    @media (prefers-color-scheme: dark) {
-      .background { fill: white; }
-      .foreground { fill: black; }
-    }
-  </style>
-  <g clip-path="url(#clip0_7960_43945)">
-    <rect class="background" width="180" height="180" rx="37" />
-    <g style="transform: scale(95%); transform-origin: center">
-      <path class="foreground"
-        d="M101.141 53H136.632C151.023 53 162.689 64.6662 162.689 79.0573V112.904H148.112V79.0573C148.112 78.7105 148.098 78.3662 148.072 78.0251L112.581 112.898C112.701 112.902 112.821 112.904 112.941 112.904H148.112V126.672H112.941C98.5504 126.672 86.5638 114.891 86.5638 100.5V66.7434H101.141V100.5C101.141 101.15 101.191 101.792 101.289 102.422L137.56 66.7816C137.255 66.7563 136.945 66.7434 136.632 66.7434H101.141V53Z" />
-      <path class="foreground"
-        d="M65.2926 124.136L14 66.7372H34.6355L64.7495 100.436V66.7372H80.1365V118.47C80.1365 126.278 70.4953 129.958 65.2926 124.136Z" />
-    </g>
-  </g>
   <defs>
-    <clipPath id="clip0_7960_43945">
-      <rect width="180" height="180" fill="white" />
-    </clipPath>
+    <linearGradient id="bg-grad" x1="18" y1="12" x2="162" y2="168" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#194b2f" />
+      <stop offset="100%" stop-color="#0b2416" />
+    </linearGradient>
+    <linearGradient id="rim-grad" x1="14" y1="14" x2="166" y2="166" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffe794" />
+      <stop offset="50%" stop-color="#e8b847" />
+      <stop offset="100%" stop-color="#f7d56c" />
+    </linearGradient>
+    <radialGradient id="apple-grad" cx="38%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#ff6b57" />
+      <stop offset="60%" stop-color="#e63529" />
+      <stop offset="100%" stop-color="#a81c16" />
+    </radialGradient>
+    <radialGradient id="worm-grad" cx="38%" cy="30%" r="72%">
+      <stop offset="0%" stop-color="#86ed5f" />
+      <stop offset="58%" stop-color="#4cd14f" />
+      <stop offset="100%" stop-color="#258e38" />
+    </radialGradient>
   </defs>
+
+  <rect x="6" y="6" width="168" height="168" rx="38" fill="url(#bg-grad)" stroke="url(#rim-grad)" stroke-width="6" />
+
+  <!-- Ground shadow -->
+  <ellipse cx="90" cy="146" rx="52" ry="9" fill="#06160d" opacity="0.55" />
+
+  <!-- Apple stem & golden leaf -->
+  <path d="M84 54 C84 40 91 31 99 26" stroke="#7d4924" stroke-width="7" stroke-linecap="round" />
+  <path d="M83 49 C64 49 52 38 51 24 C67 24 80 33 83 49 Z" fill="#c7dc49" stroke="#23481b" stroke-width="3" stroke-linejoin="round" />
+  <path d="M58 31 L77 45" stroke="#537823" stroke-width="2.5" stroke-linecap="round" />
+
+  <!-- Glossy red apple -->
+  <path
+    d="M84 56 C70 50 40 53 34 86 C29 116 49 144 72 144 C78 144 82 141 84 140 C86 141 90 144 96 144 C119 144 139 116 134 86 C128 53 98 50 84 56 Z"
+    fill="url(#apple-grad)"
+    stroke="#4a0f0c"
+    stroke-width="4.5"
+    stroke-linejoin="round"
+  />
+  <ellipse cx="55" cy="82" rx="10" ry="17" transform="rotate(-18 55 82)" fill="#ffffff" opacity="0.34" />
+  <circle cx="48" cy="103" r="4.5" fill="#ffffff" opacity="0.4" />
+
+  <!-- Smiling emerald worm peeking alongside the apple -->
+  <path
+    d="M112 137 C129 142 143 130 141 114 C139 102 128 95 127 83"
+    fill="none"
+    stroke="#0e3b1b"
+    stroke-width="28"
+    stroke-linecap="round"
+  />
+  <path
+    d="M112 137 C129 142 143 130 141 114 C139 102 128 95 127 83"
+    fill="none"
+    stroke="url(#worm-grad)"
+    stroke-width="20"
+    stroke-linecap="round"
+  />
+
+  <!-- Worm head -->
+  <circle cx="126" cy="79" r="23" fill="url(#worm-grad)" stroke="#0e3b1b" stroke-width="4.5" />
+  <ellipse cx="120" cy="64" rx="8" ry="4" fill="#cfff9b" opacity="0.48" />
+  <circle cx="118" cy="75" r="5" fill="#ffffff" />
+  <circle cx="133" cy="75" r="4.8" fill="#ffffff" />
+  <circle cx="119" cy="75.5" r="2.7" fill="#0d2e17" />
+  <circle cx="133.5" cy="75.5" r="2.6" fill="#0d2e17" />
+  <circle cx="118" cy="74" r="1.1" fill="#ffffff" />
+  <circle cx="132.5" cy="74" r="1.1" fill="#ffffff" />
+  <circle cx="112" cy="84" r="3.4" fill="#ff8470" opacity="0.65" />
+  <circle cx="139" cy="84" r="3.4" fill="#ff8470" opacity="0.65" />
+  <path d="M119 85 Q126 93 134 85" fill="none" stroke="#0e3b1b" stroke-width="3.2" stroke-linecap="round" />
 </svg>
