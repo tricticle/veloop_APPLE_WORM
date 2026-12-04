@@ -47,7 +47,7 @@ export function RewardsView({ config, coins, signedIn, adsAvailable, history }: 
       <article className="ad-provider-card">
         <div className="ad-provider-copy">
           <div className="ad-provider-icon"><Gift aria-hidden="true" /></div>
-          <div>
+          <div className="ad-provider-text">
             <div className="provider-title-row"><h3>Opt-in video rewards</h3><span className={`provider-status ${adsConnected ? 'provider-status-live' : ''}`}>{adsConnected ? 'Connected' : 'Not connected'}</span></div>
             <p>{adsConnected ? 'Verified reward opportunities are ready.' : 'Rewarded ads are intentionally unavailable until an ad provider is configured. Hints and level rewards work without ads.'}</p>
           </div>

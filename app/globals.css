@@ -597,9 +597,16 @@ input:focus-visible {
 }
 
 .arena-banner-slot {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  z-index: 16;
   display: flex;
-  flex: 0 0 auto;
+  width: max-content;
+  max-width: calc(100% - 16px);
   justify-content: center;
+  transform: translateX(-50%);
+  pointer-events: none;
 }
 
 .game-notice,
@@ -611,14 +618,16 @@ input:focus-visible {
   max-width: 100%;
   margin: 0;
   padding: 6px 12px;
-  border: 1px solid rgba(110, 224, 120, 0.28);
+  border: 1px solid rgba(110, 224, 120, 0.34);
   border-radius: 10px;
-  background: rgba(20, 56, 36, 0.92);
-  color: #d9f8dc;
+  background: rgba(14, 42, 26, 0.94);
+  color: #e4fbe6;
   font-size: 11px;
   font-weight: 600;
   line-height: 1.35;
   text-align: center;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.38);
+  backdrop-filter: blur(8px);
 }
 
 .level-tutorial-banner {
@@ -2030,6 +2039,29 @@ input:focus-visible {
   line-height: 1.5;
 }
 
+.trail-tip-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 9px 11px;
+  border: 1px solid rgba(240, 196, 86, 0.26);
+  border-radius: 11px;
+  background: rgba(44, 38, 16, 0.56);
+  color: #fbe6ab;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.trail-tip-box svg {
+  width: 13px;
+  height: 13px;
+  margin-top: 2px;
+  flex: 0 0 auto;
+  color: var(--gold);
+}
+
 .trail-steps {
   display: flex;
   flex-direction: column;
@@ -2836,9 +2868,14 @@ input:focus-visible {
 .ad-provider-copy {
   display: flex;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 280px;
   align-items: flex-start;
   gap: 12px;
+}
+
+.ad-provider-text {
+  min-width: 0;
+  flex: 1;
 }
 
 .ad-provider-icon {
@@ -2858,7 +2895,7 @@ input:focus-visible {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
 }
 
 .provider-title-row h3 {
@@ -2868,13 +2905,23 @@ input:focus-visible {
   font-weight: 700;
 }
 
-.provider-title-row > span {
-  color: #9eb5a0;
-  font-size: 11px;
-  font-weight: 600;
+.provider-title-row > .provider-status {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid rgba(212, 232, 198, 0.16);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #b4c8b5;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 
 .provider-title-row > .provider-status-live {
+  border-color: rgba(120, 235, 128, 0.34);
+  background: rgba(120, 235, 128, 0.12);
   color: #78eb80;
 }
 
@@ -2887,7 +2934,9 @@ input:focus-visible {
 
 .disabled-provider-button {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
+  justify-content: center;
   gap: 7px;
   height: 38px;
   padding: 0 13px;
@@ -2897,6 +2946,7 @@ input:focus-visible {
   color: #8ea590;
   font-size: 11px;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .disabled-provider-button svg { width: 14px; height: 14px; }
@@ -3721,9 +3771,41 @@ input:focus-visible {
     display: none;
   }
 
+  .view-panel {
+    padding: 16px;
+    border-radius: 18px;
+  }
+
+  .reward-balance-card,
+  .reward-earn-card,
+  .ad-provider-card,
+  .reward-history,
+  .settings-card {
+    padding: 16px;
+  }
+
   .reward-overview-grid,
   .achievement-grid {
     grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .ad-provider-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+  }
+
+  .ad-provider-copy {
+    flex: none;
+    width: 100%;
+    gap: 11px;
+  }
+
+  .disabled-provider-button {
+    width: 100%;
+    height: 40px;
+    justify-content: center;
   }
 
   .auth-card {

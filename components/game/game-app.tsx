@@ -776,6 +776,12 @@ export function GameApp({
           Every trail has a clever 3★ shortcut and a safer 1★ route. Collect required apples
           {level.requiredBirds > 0 ? ', free trapped birds,' : ''} and reach the portal.
         </p>
+        {level.tutorialHint && (
+          <p className="trail-tip-box" role="note">
+            <Sparkles aria-hidden="true" />
+            <span>{level.tutorialHint}</span>
+          </p>
+        )}
         <ol className="trail-steps">
           <li
             className={
@@ -1138,23 +1144,15 @@ export function GameApp({
               </div>
             </header>
 
-            {/* Notice / Tutorial Banner (Slim Floating Ribbon inside Stage) */}
-            {(notice || (level.tutorialHint && game.moves < 3 && !isFinished && !isFailed && !isPaused)) && (
-              <div className="arena-banner-slot">
-                {notice ? (
+            {/* Maximum-Space Dynamic Board Stage */}
+            <div className="arena-board-wrap">
+              {notice && (
+                <div className="arena-banner-slot">
                   <p className="game-notice" role="status">
                     {notice}
                   </p>
-                ) : (
-                  <p className="level-tutorial-banner" role="note">
-                    <Sparkles aria-hidden="true" /> {level.tutorialHint}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* Maximum-Space Dynamic Board Stage */}
-            <div className="arena-board-wrap">
+                </div>
+              )}
               <GameBoard
                 level={level}
                 state={game}
