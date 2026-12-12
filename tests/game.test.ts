@@ -14,6 +14,12 @@ import {
   LEVELS,
   validateLevelDualPaths,
 } from '../lib/game/levels'
+import {
+  computeCrawlingWormPoints,
+  computeWormRail,
+  getContinuousHeadDirection,
+  getCrawlWaveParams,
+} from '../lib/game/worm-motion'
 import type { GameLevel } from '../lib/game/types'
 
 function makeTestLevel(overrides: Partial<GameLevel>): GameLevel {
@@ -450,5 +456,100 @@ describe('Deterministic New Mechanics', () => {
     // Worm and move count stay at step1 so a single undo restores exact pre-failure state
     assert.deepEqual(failedStep.state.worm, step1.state.worm)
     assert.equal(failedStep.state.moves, 1)
+  })
+})
+
+describe('Smooth Rail-Interpolated Worm Crawl', () => {
+  it('preserves endpoints, peristaltic stretch, and 90-degree corner vertices without cutting corners', () => {
+    const prevWorm = [
+      { x: 1, y: 1 },
+      { x: 0, y: 1 },
+    ]
+    const nextWorm = [
+      { x: 1, y: 0 },
+      { x: 1, y: 1 },
+    ]
+    const routeTaken = [
+      { x: 1, y: 1 },
+      { x: 1, y: 0 },
+    ]
+
+    const rail = computeWormRail(prevWorm, 1, nextWorm, routeTaken)
+    assert.ok(rail !== null)
+    assert.equal(rail!.travelDist, 1)
+    assert.equal(rail!.tailTravel, 1)
+
+    const atStart = computeCrawlingWormPoints(rail!, 0)
+    assert.deepEqual(atStart, prevWorm)
+
+    const atEnd = computeCrawlingWormPoints(rail!, 1)
+    assert.deepEqual(atEnd, nextWorm)
+
+    // Mid-crawl must keep corner vertex (1, 1) between head (on (1,y)) and tail (on (x,1))
+    const mid = computeCrawlingWormPoints(rail!, 0.45)
+    assert.equal(mid.length, 3)
+    assert.equal(mid[0].x, 1)
+    assert.ok(mid[0].y < 1 && mid[0].y > 0)
+    assert.deepEqual(mid[1], { x: 1, y: 1 })
+    assert.ok(mid[2].x > 0 && mid[2].x < 1)
+    assert.equal(mid[2].y, 1)
+    assert.equal(getContinuousHeadDirection(mid, 'right'), 'up')
+
+    // Wave envelope returns zero distortion at rest endpoints (t=0, t=1)
+    assert.equal(getCrawlWaveParams(0, 1).waveAmp, 0)
+    assert.ok(Math.abs(getCrawlWaveParams(1, 1).waveAmp) < 1e-12)
+    assert.ok(getCrawlWaveParams(0.5, 1).waveAmp > 0.05)
+  })
+
+  it('anchors the tail when growing from an apple and handles multi-tile ice slides and teleports', () => {
+    const prevWorm = [
+      { x: 1, y: 1 },
+      { x: 0, y: 1 },
+    ]
+    const grownWorm = [
+      { x: 2, y: 1 },
+      { x: 1, y: 1 },
+      { x: 0, y: 1 },
+    ]
+    const growRail = computeWormRail(prevWorm, 1, grownWorm, [
+      { x: 1, y: 1 },
+      { x: 2, y: 1 },
+    ])
+    assert.ok(growRail !== null)
+    assert.equal(growRail!.tailTravel, 0)
+    assert.deepEqual(computeCrawlingWormPoints(growRail!, 0), prevWorm)
+    assert.deepEqual(computeCrawlingWormPoints(growRail!, 1), grownWorm)
+
+    // Multi-tile ice slide (2 tiles forward, +1 apple)
+    const iceNextWorm = [
+      { x: 3, y: 1 },
+      { x: 2, y: 1 },
+      { x: 1, y: 1 },
+    ]
+    const iceRail = computeWormRail(prevWorm, 1, iceNextWorm, [
+      { x: 1, y: 1 },
+      { x: 2, y: 1 },
+      { x: 3, y: 1 },
+    ])
+    assert.ok(iceRail !== null)
+    assert.equal(iceRail!.travelDist, 2)
+    assert.equal(iceRail!.tailTravel, 1)
+    assert.deepEqual(computeCrawlingWormPoints(iceRail!, 1), iceNextWorm)
+
+    // Teleport jump returns null so warp snaps cleanly rather than stretching across the board
+    const warpRail = computeWormRail(
+      prevWorm,
+      1,
+      [
+        { x: 4, y: 4 },
+        { x: 1, y: 1 },
+      ],
+      [
+        { x: 1, y: 1 },
+        { x: 2, y: 1 },
+        { x: 4, y: 4 },
+      ],
+    )
+    assert.equal(warpRail, null)
   })
 })

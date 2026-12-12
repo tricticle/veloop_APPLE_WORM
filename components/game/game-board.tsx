@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -39,6 +40,13 @@ import {
   type MoveEvent,
 } from '@/lib/game/engine'
 import type { Coordinate, GameLevel } from '@/lib/game/types'
+import {
+  computeCrawlingWormPoints,
+  computeWormRail,
+  getContinuousHeadDirection,
+  getCrawlWaveParams,
+  type Vec2,
+} from '@/lib/game/worm-motion'
 
 export type EatBurstInfo = {
   x: number
@@ -90,7 +98,20 @@ function splitContiguousPaths(points: Coordinate[]): string[] {
     .map((chunk) => chunk.map(({ x, y }) => `${x + 0.5},${y + 0.5}`).join(' '))
 }
 
-type Vec2 = { x: number; y: number }
+const PORTAL_BURST_PARTICLES = [
+  { angle: 12, dist: 1.08, color: '#6ef082', size: 0.088, kind: 'star' as const, delay: 0 },
+  { angle: 42, dist: 1.32, color: '#f7df99', size: 0.095, kind: 'orb' as const, delay: 20 },
+  { angle: 74, dist: 0.96, color: '#b8a5f7', size: 0.085, kind: 'star' as const, delay: 10 },
+  { angle: 104, dist: 1.24, color: '#80e1f5', size: 0.078, kind: 'orb' as const, delay: 35 },
+  { angle: 135, dist: 1.04, color: '#fffce3', size: 0.092, kind: 'star' as const, delay: 15 },
+  { angle: 168, dist: 1.36, color: '#6ef082', size: 0.082, kind: 'orb' as const, delay: 25 },
+  { angle: 198, dist: 0.98, color: '#f7df99', size: 0.088, kind: 'star' as const, delay: 5 },
+  { angle: 228, dist: 1.28, color: '#b8a5f7', size: 0.092, kind: 'orb' as const, delay: 30 },
+  { angle: 256, dist: 1.12, color: '#80e1f5', size: 0.086, kind: 'star' as const, delay: 12 },
+  { angle: 286, dist: 1.34, color: '#fffce3', size: 0.08, kind: 'orb' as const, delay: 22 },
+  { angle: 316, dist: 1.02, color: '#6ef082', size: 0.09, kind: 'star' as const, delay: 8 },
+  { angle: 344, dist: 1.22, color: '#b8a5f7', size: 0.082, kind: 'orb' as const, delay: 28 },
+]
 
 type WormChunkGeometry = {
   bodyPath: string
@@ -171,17 +192,20 @@ function buildSmoothRibbonPath(
 }
 
 function buildUnifiedWormGeometry(
-  points: Coordinate[],
+  points: Vec2[],
   ateRecently: boolean,
+  waveAmp = 0,
+  wavePhase = 0,
+  headLiftY = 0,
 ): WormChunkGeometry[] {
   if (!points.length) return []
 
-  const chunks: Coordinate[][] = [[points[0]]]
+  const chunks: Vec2[][] = [[points[0]]]
   for (let i = 1; i < points.length; i += 1) {
     const prev = points[i - 1]
     const curr = points[i]
     const manhattan = Math.abs(prev.x - curr.x) + Math.abs(prev.y - curr.y)
-    if (manhattan > 1) {
+    if (manhattan > 1.25) {
       chunks.push([curr])
     } else {
       chunks[chunks.length - 1].push(curr)
@@ -206,7 +230,10 @@ function buildUnifiedWormGeometry(
       }
     }
 
-    const centers: Vec2[] = chunk.map((p) => ({ x: p.x + 0.5, y: p.y + 0.5 }))
+    const centers: Vec2[] = chunk.map((p, idx) => ({
+      x: p.x + 0.5,
+      y: p.y + 0.5 + (isFirstChunk && idx === 0 ? headLiftY * 0.55 : 0),
+    }))
 
     // Gently extend the final tail tip slightly inside its own tile for a natural taper
     if (isLastChunk && centers.length >= 2) {
@@ -226,7 +253,8 @@ function buildUnifiedWormGeometry(
     const fillet = 0.36
     const pushSubdividedSegment = (from: Vec2, to: Vec2) => {
       const dist = Math.hypot(to.x - from.x, to.y - from.y)
-      const steps = Math.max(1, Math.ceil(dist / 0.16))
+      if (dist < 0.004) return
+      const steps = Math.max(1, Math.ceil(dist / 0.14))
       for (let s = 1; s <= steps; s += 1) {
         const t = s / steps
         spine.push({
@@ -245,14 +273,16 @@ function buildUnifiedWormGeometry(
       const dyIn = curr.y - prev.y
       const dxOut = next.x - curr.x
       const dyOut = next.y - curr.y
-      const isStraight = Math.abs(dxIn * dyOut - dyIn * dxOut) < 0.001
+      const lenIn = Math.hypot(dxIn, dyIn)
+      const lenOut = Math.hypot(dxOut, dyOut)
+      if (lenIn < 0.01 || lenOut < 0.01) continue
+      const cross = Math.abs((dxIn / lenIn) * (dyOut / lenOut) - (dyIn / lenIn) * (dxOut / lenOut))
+      const isStraight = cross < 0.02
 
       if (isStraight) {
         pushSubdividedSegment(cursor, curr)
         cursor = curr
       } else {
-        const lenIn = Math.hypot(dxIn, dyIn) || 1
-        const lenOut = Math.hypot(dxOut, dyOut) || 1
         const f = Math.min(fillet, lenIn * 0.45, lenOut * 0.45)
         const entry = {
           x: curr.x - (dxIn / lenIn) * f,
@@ -286,12 +316,31 @@ function buildUnifiedWormGeometry(
     }
     const totalLen = cumLen[cumLen.length - 1] || 1
 
+    // Apply subtle organic traveling S-wave undulation during active crawls (zero distortion at rest)
+    const animatedSpine =
+      waveAmp > 0.0005 && spine.length > 3
+        ? spine.map((pt, i) => {
+            if (i === 0 || i === spine.length - 1) return pt
+            const u = cumLen[i] / totalLen
+            const prev = spine[i - 1]
+            const next = spine[i + 1]
+            const dx = next.x - prev.x
+            const dy = next.y - prev.y
+            const segLen = Math.hypot(dx, dy) || 1
+            const nx = -dy / segLen
+            const ny = dx / segLen
+            const taper = Math.sin(u * Math.PI)
+            const wave = Math.sin(u * Math.PI * 2.5 - wavePhase) * waveAmp * taper
+            return { x: pt.x + nx * wave, y: pt.y + ny * wave }
+          })
+        : spine
+
     const bodyRadii: number[] = []
     const midRadii: number[] = []
     const highlightRadii: number[] = []
     const shadowRadii: number[] = []
 
-    for (let i = 0; i < spine.length; i += 1) {
+    for (let i = 0; i < animatedSpine.length; i += 1) {
       const u = cumLen[i] / totalLen
       const baseHeadR = isFirstChunk ? 0.275 : 0.24
       let r: number
@@ -324,24 +373,24 @@ function buildUnifiedWormGeometry(
     const spacing = 0.52
     for (let dist = spacing; dist <= totalLen - 0.36; dist += spacing) {
       const idx = cumLen.findIndex((len) => len >= dist)
-      if (idx <= 0 || idx >= spine.length - 1) continue
-      const prev = spine[idx - 1]
-      const next = spine[idx + 1]
+      if (idx <= 0 || idx >= animatedSpine.length - 1) continue
+      const prev = animatedSpine[idx - 1]
+      const next = animatedSpine[idx + 1]
       const angle = (Math.atan2(next.y - prev.y, next.x - prev.x) * 180) / Math.PI
       segments.push({
         key: `seg-${chunkIdx}-${dist.toFixed(2)}`,
-        x: spine[idx].x,
-        y: spine[idx].y,
+        x: animatedSpine[idx].x,
+        y: animatedSpine[idx].y,
         angle,
         radius: bodyRadii[idx],
       })
     }
 
     return {
-      bodyPath: buildSmoothRibbonPath(spine, bodyRadii, 0, 0),
-      midPath: buildSmoothRibbonPath(spine, midRadii, -0.014, -0.02),
-      highlightPath: buildSmoothRibbonPath(spine, highlightRadii, -0.022, -0.048),
-      shadowPath: buildSmoothRibbonPath(spine, shadowRadii, 0, 0.042),
+      bodyPath: buildSmoothRibbonPath(animatedSpine, bodyRadii, 0, 0),
+      midPath: buildSmoothRibbonPath(animatedSpine, midRadii, -0.014, -0.02),
+      highlightPath: buildSmoothRibbonPath(animatedSpine, highlightRadii, -0.022, -0.048),
+      shadowPath: buildSmoothRibbonPath(animatedSpine, shadowRadii, 0, 0.042),
       segments,
     }
   })
@@ -366,6 +415,92 @@ export function GameBoard({
 }: GameBoardProps) {
   const stageRef = useRef<HTMLDivElement | null>(null)
   const [frameWidthPx, setFrameWidthPx] = useState<number | null>(null)
+
+  const prevSnapRef = useRef<{
+    levelId: number
+    moves: number
+    worm: Coordinate[]
+    routeLen: number
+  } | null>(null)
+  const crawlActiveRef = useRef(false)
+  const [crawlFrame, setCrawlFrame] = useState<{
+    points: Vec2[]
+    waveAmp: number
+    wavePhase: number
+    headBobY: number
+  } | null>(null)
+
+  useLayoutEffect(() => {
+    const prev = prevSnapRef.current
+    const currRouteLen = state.routeTaken?.length ?? 0
+    prevSnapRef.current = {
+      levelId: level.id,
+      moves: state.moves,
+      worm: state.worm,
+      routeLen: currRouteLen,
+    }
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+
+    if (
+      !prev ||
+      prev.levelId !== level.id ||
+      state.moves <= prev.moves ||
+      justUndid ||
+      justReset ||
+      isPaused ||
+      lastMoveEvent === 'teleport' ||
+      prefersReducedMotion
+    ) {
+      if (crawlActiveRef.current) {
+        crawlActiveRef.current = false
+        setCrawlFrame(null)
+      }
+      return
+    }
+
+    const railData = computeWormRail(prev.worm, prev.routeLen, state.worm, state.routeTaken)
+    if (!railData) {
+      if (crawlActiveRef.current) {
+        crawlActiveRef.current = false
+        setCrawlFrame(null)
+      }
+      return
+    }
+
+    const durationMs = lastMoveEvent === 'ice' ? 255 : 185
+    const startTime = performance.now()
+    let rafId = 0
+    crawlActiveRef.current = true
+
+    // Synchronous initial frame (t = 0) before paint prevents any 1-frame snap/flicker
+    const initialWave = getCrawlWaveParams(0, railData.travelDist)
+    setCrawlFrame({
+      points: computeCrawlingWormPoints(railData, 0),
+      ...initialWave,
+    })
+
+    const tick = (now: number) => {
+      const elapsed = now - startTime
+      const progress = Math.min(1, elapsed / durationMs)
+      if (progress >= 1) {
+        crawlActiveRef.current = false
+        setCrawlFrame(null)
+        return
+      }
+      const wave = getCrawlWaveParams(progress, railData.travelDist)
+      setCrawlFrame({
+        points: computeCrawlingWormPoints(railData, progress),
+        ...wave,
+      })
+      rafId = requestAnimationFrame(tick)
+    }
+
+    rafId = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(rafId)
+  }, [level.id, state.moves, state.worm, state.routeTaken, justUndid, justReset, isPaused, lastMoveEvent])
 
   useEffect(() => {
     const el = stageRef.current
@@ -465,28 +600,45 @@ export function GameBoard({
       nextBirdPositions.has(coordKey(head)))
 
   const ateRecently = Boolean(state.lastComboPoints && state.lastComboPoints > 0)
+  const activeWormPoints: Vec2[] = crawlFrame ? crawlFrame.points : state.worm
+  const displayHead = activeWormPoints[0] ?? head
+  const activeHeadDirection = crawlFrame
+    ? getContinuousHeadDirection(activeWormPoints, headDirection)
+    : headDirection
+
   const wormChunks = useMemo(
-    () => buildUnifiedWormGeometry(state.worm, ateRecently),
-    [state.worm, ateRecently],
+    () =>
+      buildUnifiedWormGeometry(
+        activeWormPoints,
+        ateRecently,
+        crawlFrame?.waveAmp ?? 0,
+        crawlFrame?.wavePhase ?? 0,
+        crawlFrame?.headBobY ?? 0,
+      ),
+    [activeWormPoints, ateRecently, crawlFrame],
   )
 
-  const hx = head.x + 0.5
-  const hy = head.y + 0.5
-  const headMoveClass = ateRecently ? 'worm-head-ate-pop' : 'worm-head-step'
+  const hx = displayHead.x + 0.5
+  const hy = displayHead.y + 0.5 + (crawlFrame?.headBobY ?? 0)
+  const headMoveClass = ateRecently
+    ? 'worm-head-ate-pop'
+    : !crawlFrame && !isFailed
+      ? 'worm-head-idle'
+      : ''
 
   // Pupil look offset toward nearest apple or travel direction
   const lookDx = nearestApple
     ? Math.sign(nearestApple.x - head.x) * 0.022
-    : headDirection === 'right'
+    : activeHeadDirection === 'right'
       ? 0.018
-      : headDirection === 'left'
+      : activeHeadDirection === 'left'
         ? -0.018
         : 0
   const lookDy = nearestApple
     ? Math.sign(nearestApple.y - head.y) * 0.022
-    : headDirection === 'down'
+    : activeHeadDirection === 'down'
       ? 0.018
-      : headDirection === 'up'
+      : activeHeadDirection === 'up'
         ? -0.018
         : 0
 
@@ -501,33 +653,11 @@ export function GameBoard({
   const playerRevealPolylines =
     showPathReveal && state.routeTaken?.length ? splitContiguousPaths(state.routeTaken) : []
 
-  const headDelta = DIRECTION_DELTAS[headDirection]
-  const shouldGlide =
-    state.moves > 0 &&
-    !justUndid &&
-    !justReset &&
-    lastMoveEvent !== 'blocked' &&
-    lastMoveEvent !== 'teleport'
+  const headDelta = DIRECTION_DELTAS[activeHeadDirection]
   const shouldBump = lastMoveEvent === 'blocked' && blockedBumpCount > 0
-  const rigKey = shouldBump
-    ? `bump-${blockedBumpCount}`
-    : shouldGlide
-      ? `step-${state.moves}`
-      : 'idle'
-  const rigClassName = [
-    'worm-rig',
-    shouldBump ? 'worm-rig-blocked' : '',
-    shouldGlide
-      ? lastMoveEvent === 'ice'
-        ? 'worm-rig-ice-glide'
-        : 'worm-rig-glide'
-      : '',
-  ]
-    .filter(Boolean)
-    .join(' ')
+  const rigKey = shouldBump ? `bump-${blockedBumpCount}` : 'worm-rig'
+  const rigClassName = ['worm-rig', shouldBump ? 'worm-rig-blocked' : ''].filter(Boolean).join(' ')
   const rigStyle: CSSProperties = {
-    ['--glide-x' as string]: `${(-headDelta.x * 0.22).toFixed(3)}px`,
-    ['--glide-y' as string]: `${(-headDelta.y * 0.22).toFixed(3)}px`,
     ['--bump-x' as string]: `${(headDelta.x * 0.1).toFixed(3)}px`,
     ['--bump-y' as string]: `${(headDelta.y * 0.1).toFixed(3)}px`,
   }
@@ -936,44 +1066,26 @@ export function GameBoard({
                 </g>
               ))}
 
-              {/* Apple crunch sparkle burst centered on head */}
-              {ateRecently && (
-                <g transform={`translate(${hx}, ${hy})`}>
-                  <g key={`eat-burst-${state.moves}`} className="worm-eat-burst">
-                    <circle
-                      cx="0"
-                      cy="0"
-                      r="0.45"
-                      fill="none"
-                      stroke="#ffe47a"
-                      strokeWidth="0.036"
-                      strokeDasharray="0.11 0.11"
-                    />
-                    <circle cx="-0.36" cy="-0.28" r="0.044" fill="#fff4b0" />
-                    <circle cx="0.38" cy="-0.24" r="0.04" fill="#ff9e82" />
-                    <circle cx="0.28" cy="0.35" r="0.038" fill="#ffe47a" />
-                  </g>
-                </g>
-              )}
-
               {/* Sculpted Expressive Worm Head (Matching Skin, Proportions & Outline) */}
-              <g transform={`translate(${hx}, ${hy})`}>
+              <g transform={`translate(${hx.toFixed(3)}, ${hy.toFixed(3)})`}>
                 <g
-                  key={`head-${state.moves}-${state.worm.length}`}
+                  key={`head-${ateRecently ? `ate-${state.moves}` : 'live'}`}
                   className={`worm-svg-head ${headMoveClass}`}
                 >
-                {headDirection === 'up' || headDirection === 'down' ? (
-                  <g transform={headDirection === 'down' ? 'scale(1, -1)' : undefined}>
+                {activeHeadDirection === 'up' || activeHeadDirection === 'down' ? (
+                  <g transform={activeHeadDirection === 'down' ? 'scale(1, -1)' : undefined}>
                     {/* Cute bouncy crown feelers */}
-                    <path
-                      d="M -0.14 -0.30 Q -0.19 -0.40 -0.10 -0.41 M 0.14 -0.30 Q 0.19 -0.40 0.10 -0.41"
-                      fill="none"
-                      stroke="#0e3b1b"
-                      strokeWidth="0.042"
-                      strokeLinecap="round"
-                    />
-                    <circle cx="-0.10" cy="-0.41" r="0.044" fill="#a6fa68" stroke="#0e3b1b" strokeWidth="0.025" />
-                    <circle cx="0.10" cy="-0.41" r="0.044" fill="#a6fa68" stroke="#0e3b1b" strokeWidth="0.025" />
+                    <g className="worm-feeler-group">
+                      <path
+                        d="M -0.14 -0.30 Q -0.19 -0.40 -0.10 -0.41 M 0.14 -0.30 Q 0.19 -0.40 0.10 -0.41"
+                        fill="none"
+                        stroke="#0e3b1b"
+                        strokeWidth="0.042"
+                        strokeLinecap="round"
+                      />
+                      <circle cx="-0.10" cy="-0.41" r="0.044" fill="#a6fa68" stroke="#0e3b1b" strokeWidth="0.025" />
+                      <circle cx="0.10" cy="-0.41" r="0.044" fill="#a6fa68" stroke="#0e3b1b" strokeWidth="0.025" />
+                    </g>
 
                     {/* Head silhouette with exact matching #0e3b1b outline & unified emerald skin */}
                     <ellipse
@@ -1045,37 +1157,37 @@ export function GameBoard({
                         />
                         <circle
                           cx={-0.135 + lookDx}
-                          cy={-0.098 + (headDirection === 'down' ? -lookDy : lookDy)}
+                          cy={-0.098 + (activeHeadDirection === 'down' ? -lookDy : lookDy)}
                           r={isNearDanger ? 0.038 : 0.052}
                           fill="#10321a"
                         />
                         <circle
                           cx={0.135 + lookDx}
-                          cy={-0.098 + (headDirection === 'down' ? -lookDy : lookDy)}
+                          cy={-0.098 + (activeHeadDirection === 'down' ? -lookDy : lookDy)}
                           r={isNearDanger ? 0.038 : 0.052}
                           fill="#10321a"
                         />
                         <circle
                           cx={-0.152 + lookDx}
-                          cy={-0.122 + (headDirection === 'down' ? -lookDy : lookDy)}
+                          cy={-0.122 + (activeHeadDirection === 'down' ? -lookDy : lookDy)}
                           r="0.022"
                           fill="#ffffff"
                         />
                         <circle
                           cx={0.118 + lookDx}
-                          cy={-0.122 + (headDirection === 'down' ? -lookDy : lookDy)}
+                          cy={-0.122 + (activeHeadDirection === 'down' ? -lookDy : lookDy)}
                           r="0.022"
                           fill="#ffffff"
                         />
                         <circle
                           cx={-0.118 + lookDx}
-                          cy={-0.082 + (headDirection === 'down' ? -lookDy : lookDy)}
+                          cy={-0.082 + (activeHeadDirection === 'down' ? -lookDy : lookDy)}
                           r="0.01"
                           fill="#ffffff"
                         />
                         <circle
                           cx={0.152 + lookDx}
-                          cy={-0.082 + (headDirection === 'down' ? -lookDy : lookDy)}
+                          cy={-0.082 + (activeHeadDirection === 'down' ? -lookDy : lookDy)}
                           r="0.01"
                           fill="#ffffff"
                         />
@@ -1123,17 +1235,19 @@ export function GameBoard({
                     )}
                   </g>
                 ) : (
-                  <g transform={headDirection === 'left' ? 'scale(-1, 1)' : undefined}>
+                  <g transform={activeHeadDirection === 'left' ? 'scale(-1, 1)' : undefined}>
                     {/* Cute crown feelers */}
-                    <path
-                      d="M -0.04 -0.32 Q 0 -0.42 0.08 -0.40 M -0.14 -0.28 Q -0.18 -0.38 -0.09 -0.38"
-                      fill="none"
-                      stroke="#0e3b1b"
-                      strokeWidth="0.04"
-                      strokeLinecap="round"
-                    />
-                    <circle cx="0.08" cy="-0.40" r="0.042" fill="#a6fa68" stroke="#0e3b1b" strokeWidth="0.025" />
-                    <circle cx="-0.09" cy="-0.38" r="0.038" fill="#a6fa68" stroke="#0e3b1b" strokeWidth="0.025" />
+                    <g className="worm-feeler-group">
+                      <path
+                        d="M -0.04 -0.32 Q 0 -0.42 0.08 -0.40 M -0.14 -0.28 Q -0.18 -0.38 -0.09 -0.38"
+                        fill="none"
+                        stroke="#0e3b1b"
+                        strokeWidth="0.04"
+                        strokeLinecap="round"
+                      />
+                      <circle cx="0.08" cy="-0.40" r="0.042" fill="#a6fa68" stroke="#0e3b1b" strokeWidth="0.025" />
+                      <circle cx="-0.09" cy="-0.38" r="0.038" fill="#a6fa68" stroke="#0e3b1b" strokeWidth="0.025" />
+                    </g>
 
                     {/* Head silhouette with exact matching #0e3b1b outline & unified emerald skin */}
                     <ellipse
@@ -1262,6 +1376,59 @@ export function GameBoard({
               </g>
             </g>
             </g>
+
+            {/* Portal-colored apple collection shockwave & sparkle burst (rendered above worm head) */}
+            {eatBurst && (
+              <g
+                className={eatBurst.type === 'golden' ? 'portal-eat-golden' : ''}
+                transform={`translate(${eatBurst.x + 0.5}, ${eatBurst.y + 0.5})`}
+              >
+                <g key={`eat-svg-burst-${eatBurst.key}`}>
+                  <circle cx="0" cy="0" r="0.34" fill="#fffce3" className="portal-eat-flash" />
+                  <circle
+                    cx="0"
+                    cy="0"
+                    r="0.44"
+                    fill="none"
+                    stroke="#6ef082"
+                    strokeWidth="0.068"
+                    className="portal-eat-ring-inner"
+                  />
+                  <circle
+                    cx="0"
+                    cy="0"
+                    r="0.58"
+                    fill="none"
+                    stroke="#b8a5f7"
+                    strokeWidth="0.055"
+                    strokeDasharray="0.16 0.14"
+                    className="portal-eat-ring-outer"
+                  />
+                  {PORTAL_BURST_PARTICLES.map((p, idx) => (
+                    <g key={idx} transform={`rotate(${p.angle})`}>
+                      <g
+                        className="portal-eat-particle"
+                        style={
+                          {
+                            ['--shoot-dist' as string]: `${p.dist}px`,
+                            animationDelay: `${p.delay}ms`,
+                          } as CSSProperties
+                        }
+                      >
+                        {p.kind === 'star' ? (
+                          <path
+                            d={`M 0 ${-p.size * 1.48} L ${p.size * 0.45} ${-p.size * 0.45} L ${p.size * 1.48} 0 L ${p.size * 0.45} ${p.size * 0.45} L 0 ${p.size * 1.48} L ${-p.size * 0.45} ${p.size * 0.45} L ${-p.size * 1.48} 0 L ${-p.size * 0.45} ${-p.size * 0.45} Z`}
+                            fill={p.color}
+                          />
+                        ) : (
+                          <circle cx="0" cy="0" r={p.size} fill={p.color} />
+                        )}
+                      </g>
+                    </g>
+                  ))}
+                </g>
+              </g>
+            )}
           </svg>
 
           {eatBurst && (
@@ -1275,7 +1442,8 @@ export function GameBoard({
               aria-hidden="true"
             >
               <span className="apple-burst-ring" />
-              {Array.from({ length: 10 }, (_, idx) => (
+              <span className="apple-burst-ring apple-burst-ring-outer" />
+              {Array.from({ length: 12 }, (_, idx) => (
                 <span key={idx} className={`apple-burst-particle burst-p-${idx}`} />
               ))}
             </div>

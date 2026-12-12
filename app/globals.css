@@ -975,6 +975,7 @@ input:focus-visible {
   height: 38%;
   fill: #fff8d9;
   stroke: #fff8d9;
+  animation: sparkle-twinkle 2.1s ease-in-out infinite;
 }
 
 .tile-portal {
@@ -1195,6 +1196,7 @@ input:focus-visible {
   border-radius: 50%;
   background: rgba(255, 210, 128, 0.2);
   pointer-events: none;
+  animation: bird-target-pulse 1.6s ease-in-out infinite;
 }
 
 .tile-bird-target {
@@ -1250,12 +1252,13 @@ input:focus-visible {
 .ice-glint {
   position: absolute;
   top: -25%;
-  left: -10%;
+  left: -35%;
   width: 48%;
   height: 150%;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.68), transparent);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.72), transparent);
   transform: rotate(28deg);
   pointer-events: none;
+  animation: ice-glint-sweep 4.2s ease-in-out infinite;
 }
 
 .ice-flake-icon {
@@ -1535,14 +1538,6 @@ input:focus-visible {
   pointer-events: none;
 }
 
-.worm-rig-glide {
-  animation: worm-glide-step 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.worm-rig-ice-glide {
-  animation: worm-glide-step 195ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
 .worm-rig-blocked {
   animation: worm-bump-recoil 185ms ease-out both;
 }
@@ -1552,24 +1547,49 @@ input:focus-visible {
   transform-origin: center;
 }
 
+.worm-feeler-group {
+  transform-box: fill-box;
+  transform-origin: 50% 90%;
+  animation: worm-feeler-sway 2.1s ease-in-out infinite;
+}
+
 .worm-body-segment {
   transform-box: fill-box;
   transform-origin: center;
   animation: worm-segment-pulse 2.2s ease-in-out infinite;
 }
 
-.worm-head-step {
-  animation: head-step 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.worm-head-idle {
+  animation: worm-head-idle-bob 2.8s ease-in-out infinite;
 }
 
 .worm-head-ate-pop {
-  animation: head-ate-pop 260ms cubic-bezier(0.22, 1.35, 0.4, 1) both;
+  animation: head-ate-pop 320ms cubic-bezier(0.22, 1.35, 0.4, 1) both;
 }
 
-.worm-eat-burst {
+.portal-eat-flash {
   transform-box: fill-box;
   transform-origin: center;
-  animation: eat-burst-pop 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: portal-eat-flash-pop 460ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.portal-eat-ring-inner {
+  transform-box: fill-box;
+  transform-origin: center;
+  filter: drop-shadow(0 0 0.08px rgba(110, 240, 130, 0.95));
+  animation: portal-ring-pop-inner 640ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.portal-eat-ring-outer {
+  transform-box: fill-box;
+  transform-origin: center;
+  filter: drop-shadow(0 0 0.08px rgba(184, 165, 247, 0.95));
+  animation: portal-ring-pop-outer 760ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.portal-eat-particle {
+  filter: drop-shadow(0 0 0.06px rgba(247, 223, 153, 0.85));
+  animation: portal-particle-shoot 720ms cubic-bezier(0.14, 0.92, 0.28, 1) both;
 }
 
 .worm-eye-blink {
@@ -1610,58 +1630,87 @@ input:focus-visible {
   position: absolute;
   top: 0;
   left: 0;
-  width: 44px;
-  height: 44px;
-  border: 2.5px solid #ff9170;
+  width: 58px;
+  height: 58px;
+  border: 3px solid #6ef082;
   border-radius: 50%;
-  transform: translate(-50%, -50%) scale(0.25);
-  animation: apple-ring-expand 480ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  box-shadow:
+    0 0 14px rgba(110, 240, 130, 0.88),
+    inset 0 0 10px rgba(184, 165, 247, 0.55);
+  transform: translate(-50%, -50%) scale(0.24);
+  animation: apple-ring-expand 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.apple-burst-ring-outer {
+  width: 74px;
+  height: 74px;
+  border: 2px dashed #b8a5f7;
+  box-shadow:
+    0 0 14px rgba(184, 165, 247, 0.82),
+    0 0 20px rgba(247, 223, 153, 0.45);
+  animation: apple-ring-outer-expand 760ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .apple-burst-golden .apple-burst-ring {
-  border-color: #ffe47a;
-  box-shadow: 0 0 12px rgba(255, 224, 118, 0.8);
+  border-color: #f7df99;
+  box-shadow:
+    0 0 18px rgba(255, 237, 156, 0.95),
+    0 0 26px rgba(110, 240, 130, 0.7);
 }
 
 .apple-burst-particle {
   position: absolute;
   top: 0;
   left: 0;
-  width: 7px;
-  height: 7px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
-  background: #ff6952;
-  box-shadow: 0 0 6px rgba(255, 130, 96, 0.75);
-  animation: apple-particle-fly 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  background: #6ef082;
+  box-shadow: 0 0 10px rgba(110, 240, 130, 0.95), 0 0 16px rgba(255, 252, 227, 0.65);
+  animation: apple-particle-fly 720ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-.apple-burst-particle:nth-child(3n) {
+.apple-burst-particle:nth-child(4n) {
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  background: #b8a5f7;
+  box-shadow: 0 0 10px rgba(184, 165, 247, 0.95);
+}
+
+.apple-burst-particle:nth-child(4n + 1) {
+  width: 9px;
+  height: 9px;
+  border-radius: 75% 15% 75% 15%;
+  background: #f7df99;
+  box-shadow: 0 0 10px rgba(247, 223, 153, 0.95);
+}
+
+.apple-burst-particle:nth-child(4n + 2) {
   width: 8px;
-  height: 5px;
-  border-radius: 70% 10% 70% 10%;
-  background: #8ee864;
-  box-shadow: 0 0 5px rgba(142, 232, 100, 0.65);
+  height: 8px;
+  border-radius: 50%;
+  background: #80e1f5;
+  box-shadow: 0 0 10px rgba(128, 225, 245, 0.95);
 }
 
-.apple-burst-golden .apple-burst-particle {
-  background: #ffe066;
-  box-shadow: 0 0 8px rgba(255, 224, 102, 0.85);
+.apple-burst-golden .apple-burst-particle:nth-child(odd) {
+  background: #fffce3;
+  box-shadow: 0 0 12px rgba(255, 237, 156, 0.95);
 }
 
-.apple-burst-golden .apple-burst-particle:nth-child(3n) {
-  background: #fff7c2;
-}
-
-.burst-p-0 { --bx: -34px; --by: -26px; --br: -95deg; }
-.burst-p-1 { --bx: 34px; --by: -24px; --br: 110deg; }
-.burst-p-2 { --bx: -40px; --by: 4px; --br: -140deg; }
-.burst-p-3 { --bx: 40px; --by: 6px; --br: 135deg; }
-.burst-p-4 { --bx: -26px; --by: 32px; --br: -75deg; }
-.burst-p-5 { --bx: 26px; --by: 34px; --br: 85deg; }
-.burst-p-6 { --bx: -10px; --by: -42px; --br: -45deg; }
-.burst-p-7 { --bx: 14px; --by: -38px; --br: 55deg; }
-.burst-p-8 { --bx: -16px; --by: 38px; --br: -120deg; }
-.burst-p-9 { --bx: 8px; --by: 42px; --br: 90deg; }
+.burst-p-0 { --bx: -46px; --by: -34px; --br: -115deg; }
+.burst-p-1 { --bx: 48px; --by: -32px; --br: 120deg; }
+.burst-p-2 { --bx: -54px; --by: 6px; --br: -160deg; }
+.burst-p-3 { --bx: 54px; --by: 8px; --br: 150deg; }
+.burst-p-4 { --bx: -36px; --by: 44px; --br: -85deg; }
+.burst-p-5 { --bx: 38px; --by: 46px; --br: 95deg; }
+.burst-p-6 { --bx: -14px; --by: -56px; --br: -55deg; }
+.burst-p-7 { --bx: 18px; --by: -52px; --br: 65deg; }
+.burst-p-8 { --bx: -22px; --by: 52px; --br: -135deg; }
+.burst-p-9 { --bx: 12px; --by: 56px; --br: 105deg; }
+.burst-p-10 { --bx: -32px; --by: -12px; --br: -70deg; }
+.burst-p-11 { --bx: 34px; --by: 22px; --br: 80deg; }
 
 .board-score-popup {
   position: absolute;
@@ -3911,9 +3960,14 @@ input:focus-visible {
   50% { transform: rotate(-20deg); }
 }
 
-@keyframes worm-glide-step {
-  0% { transform: translate(var(--glide-x, 0px), var(--glide-y, 0px)); }
-  100% { transform: translate(0, 0); }
+@keyframes worm-head-idle-bob {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-0.016px) scale(1.015, 0.985); }
+}
+
+@keyframes worm-feeler-sway {
+  0%, 100% { transform: rotate(-4deg); }
+  50% { transform: rotate(5deg); }
 }
 
 @keyframes worm-bump-recoil {
@@ -3922,30 +3976,64 @@ input:focus-visible {
   100% { transform: translate(0, 0); }
 }
 
+@keyframes sparkle-twinkle {
+  0%, 100% { opacity: 0.72; transform: scale(0.86) rotate(0deg); }
+  50% { opacity: 1; transform: scale(1.16) rotate(18deg); }
+}
+
+@keyframes bird-target-pulse {
+  0%, 100% { opacity: 0.72; transform: scale(0.94); }
+  50% { opacity: 1; transform: scale(1.05); }
+}
+
+@keyframes ice-glint-sweep {
+  0%, 62%, 100% { transform: translateX(-110%) rotate(28deg); opacity: 0; }
+  76% { opacity: 0.85; }
+  94% { transform: translateX(220%) rotate(28deg); opacity: 0; }
+}
+
 @keyframes apple-ring-expand {
-  0% { opacity: 0.95; transform: translate(-50%, -50%) scale(0.22); }
-  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.28); }
+  0% { opacity: 0.98; transform: translate(-50%, -50%) scale(0.22); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.55); }
+}
+
+@keyframes apple-ring-outer-expand {
+  0% { opacity: 0.92; transform: translate(-50%, -50%) scale(0.26) rotate(0deg); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.75) rotate(85deg); }
 }
 
 @keyframes apple-particle-fly {
-  0% { opacity: 1; transform: translate(-50%, -50%) rotate(0deg) scale(1); }
-  100% { opacity: 0; transform: translate(calc(-50% + var(--bx)), calc(-50% + var(--by))) rotate(var(--br)) scale(0.35); }
+  0% { opacity: 1; transform: translate(-50%, -50%) rotate(0deg) scale(1.1); }
+  72% { opacity: 0.92; }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--bx)), calc(-50% + var(--by))) rotate(var(--br)) scale(0.25); }
 }
 
-@keyframes head-step {
-  0% { transform: scale(1.06, 0.94); }
-  100% { transform: scale(1, 1); }
+@keyframes portal-eat-flash-pop {
+  0% { opacity: 0.92; transform: scale(0.35); }
+  100% { opacity: 0; transform: scale(1.65); }
+}
+
+@keyframes portal-ring-pop-inner {
+  0% { opacity: 1; transform: scale(0.32); }
+  100% { opacity: 0; transform: scale(1.95); }
+}
+
+@keyframes portal-ring-pop-outer {
+  0% { opacity: 0.95; transform: scale(0.36) rotate(0deg); }
+  100% { opacity: 0; transform: scale(2.1) rotate(90deg); }
+}
+
+@keyframes portal-particle-shoot {
+  0% { opacity: 0; transform: translateX(0) scale(0.35) rotate(0deg); }
+  18% { opacity: 1; transform: translateX(calc(var(--shoot-dist, 1.1px) * 0.35)) scale(1.18) rotate(35deg); }
+  78% { opacity: 0.92; }
+  100% { opacity: 0; transform: translateX(var(--shoot-dist, 1.1px)) scale(0.25) rotate(130deg); }
 }
 
 @keyframes head-ate-pop {
-  0% { transform: scale(0.92); }
-  48% { transform: scale(1.1); }
+  0% { transform: scale(0.9); }
+  46% { transform: scale(1.14); }
   100% { transform: scale(1); }
-}
-
-@keyframes eat-burst-pop {
-  0% { opacity: 1; transform: scale(0.58); }
-  100% { opacity: 0; transform: scale(1.28); }
 }
 
 @keyframes board-rewind-flash {
@@ -4757,16 +4845,22 @@ input:focus-visible {
   .bird-head-tilt,
   .bird-wing-flutter,
   .bird-eye-blink,
-  .worm-rig-glide,
-  .worm-rig-ice-glide,
   .worm-rig-blocked,
-  .worm-head-step,
+  .worm-head-idle,
+  .worm-feeler-group,
   .worm-head-ate-pop,
-  .worm-eat-burst,
   .worm-eye-blink,
   .worm-body-segment,
+  .portal-eat-flash,
+  .portal-eat-ring-inner,
+  .portal-eat-ring-outer,
+  .portal-eat-particle,
   .apple-burst-ring,
+  .apple-burst-ring-outer,
   .apple-burst-particle,
+  .apple-sparkle,
+  .bird-next-marker,
+  .ice-glint,
   .board-rewind,
   .board-reset-pulse,
   .board-score-popup,
