@@ -2547,30 +2547,61 @@ input:focus-visible {
   font-size: 10px;
 }
 
+.trail-controls-note {
+  margin: 5px 0 0;
+  color: #b4c9b6;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
 .trail-divider {
   height: 1px;
-  margin: 4px 0 11px;
+  margin: 10px 0;
   background: rgba(212, 232, 198, 0.12);
 }
 
-.tile-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px 12px;
+.tile-legend-heading {
+  margin: 0 0 7px !important;
+  color: #d6e8d4 !important;
+  font-size: 10px !important;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
-.tile-legend > span {
-  display: inline-flex;
-  align-items: center;
+.tile-legend {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 5px;
-  color: #b4c7b5;
-  font-size: 10px;
+}
+
+.mobile-guide-sheet .tile-legend {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+@media (max-width: 420px) {
+  .mobile-guide-sheet .tile-legend {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.tile-legend-item {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 1px solid rgba(212, 232, 198, 0.1);
+  border-radius: 9px;
+  background: rgba(11, 29, 20, 0.62);
 }
 
 .tile-legend i {
   display: grid;
-  width: 19px;
-  height: 19px;
+  width: 21px;
+  height: 21px;
+  flex: 0 0 auto;
   place-items: center;
   border-radius: 6px;
   font-style: normal;
@@ -2579,6 +2610,27 @@ input:focus-visible {
 .tile-legend svg {
   width: 12px;
   height: 12px;
+}
+
+.tile-legend-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.tile-legend-copy strong {
+  color: #edf5ea;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.tile-legend-copy span {
+  color: #9cb59f;
+  font-size: 10px;
+  line-height: 1.25;
 }
 
 .legend-walkable {
@@ -2591,8 +2643,8 @@ input:focus-visible {
   background: linear-gradient(145deg, #f7efd0, #eae0ad);
 }
 
-.legend-route-a { color: #365922; font-size: 9px; font-weight: 800; }
-.legend-route-b { color: #825a14; font-size: 9px; font-weight: 800; }
+.legend-route-a { color: #365922; font-size: 11px; font-weight: 900; }
+.legend-route-b { color: #825a14; font-size: 12px; font-weight: 900; }
 
 .legend-wall {
   border: 1px solid #352113;
@@ -2608,6 +2660,7 @@ input:focus-visible {
 .legend-golden { background: #473615; color: #ffd466; }
 .legend-portal { background: #2c254a; color: #c7b8ff; }
 .legend-key { background: #483717; color: #f7ca62; }
+.legend-warp { border: 1px solid rgba(128, 225, 245, 0.55); background: #1e2858; color: #8be6f8; }
 .legend-ice { background: #193f52; color: #8adbf7; }
 .legend-fragile { border: 1px solid #a87b47; background: linear-gradient(180deg, #deb77f, #bd8f55); }
 .legend-fragile span { width: 10px; border-top: 1px solid #6b421f; }
@@ -2615,6 +2668,8 @@ input:focus-visible {
 .legend-spike { background: #47211d; }
 .legend-spike span { width: 8px; height: 8px; clip-path: polygon(50% 0, 100% 100%, 0 100%); background: #ee7460; }
 .legend-beetle { background: #453114; color: #ffd06d; }
+.legend-pit { border: 1.5px solid #9e8154; background: radial-gradient(circle, #070a09 45%, #3d2e1e 100%); }
+.legend-pit span { width: 8px; height: 8px; border-radius: 50%; background: #050706; }
 
 .star-rating-guide {
   display: flex;

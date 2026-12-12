@@ -10,6 +10,7 @@ import {
   Bug,
   Check,
   ChevronRight,
+  CircleDashed,
   Coins,
   Compass,
   Eye,
@@ -890,12 +891,12 @@ export function GameApp({
   if (totalGolden > 0) levelMechanics.push('Golden apple')
 
   const portalStatusLabel = portalOpen
-    ? 'Reach portal!'
+    ? 'Portal open — enter!'
     : remainingApples > 0 && remainingBirds > 0
-      ? `${remainingApples} red · ${remainingBirds} bird left`
+      ? `Need ${remainingApples} red · ${remainingBirds} bird`
       : remainingApples > 0
-        ? `${remainingApples} ${remainingApples === 1 ? 'apple' : 'apples'} left`
-        : `Free ${remainingBirds} ${remainingBirds === 1 ? 'bird' : 'birds'}`
+        ? `Eat ${remainingApples} red to unlock`
+        : `Free ${remainingBirds} ${remainingBirds === 1 ? 'bird' : 'birds'} to unlock`
 
   const FailureIcon = failureStory?.Icon ?? TriangleAlert
 
@@ -908,11 +909,15 @@ export function GameApp({
           <span className="sidebar-icon sidebar-icon-green">
             <Map aria-hidden="true" />
           </span>
-          <span className="card-kicker">Your trail</span>
+          <span className="card-kicker">How to play &amp; objectives</span>
         </div>
-        <h3>Two routes, one grove.</h3>
+        <h3>Eat apples, unlock the portal.</h3>
         <p>
           <strong>Goal:</strong> {level.challengeText}
+        </p>
+        <p className="trail-controls-note">
+          <strong>Move:</strong> Swipe, press arrows / WASD, or tap any next tile. Avoid hazards
+          and your own tail.
         </p>
         {levelMechanics.length > 0 && (
           <div className="trail-mechanics-list" aria-label="Active mechanics on this trail">
@@ -939,9 +944,9 @@ export function GameApp({
               {normalDone >= level.requiredApples ? <Check aria-hidden="true" /> : '1'}
             </span>
             <span>
-              <strong>Collect red apples</strong>
+              <strong>Eat red apples</strong>
               <small>
-                {normalDone}/{level.requiredApples} collected
+                {normalDone}/{level.requiredApples} collected — grows your tail &amp; unlocks portal
               </small>
             </span>
           </li>
@@ -961,7 +966,7 @@ export function GameApp({
               <span>
                 <strong>Rescue caged birds</strong>
                 <small>
-                  {birdsDone}/{level.requiredBirds} freed
+                  {birdsDone}/{level.requiredBirds} freed — move onto each cage to open
                 </small>
               </span>
             </li>
@@ -969,87 +974,144 @@ export function GameApp({
           <li className={portalOpen ? 'trail-step-active' : ''}>
             <span className="step-marker">{level.requiredBirds > 0 ? '3' : '2'}</span>
             <span>
-              <strong>Reach the portal</strong>
+              <strong>Enter the glowing portal</strong>
               <small>
-                {totalGolden > 0 ? 'Grab golden apples for 3★' : 'Beat par moves for 3★'}
+                {totalGolden > 0
+                  ? `Grab golden + finish in ≤${starThresholds.threeStars} moves for 3★`
+                  : `Finish in ≤${starThresholds.threeStars} moves for 3★`}
               </small>
             </span>
           </li>
         </ol>
         <div className="trail-divider" />
-        <div className="tile-legend" aria-label="Board markers and hazards">
-          <span>
+        <p className="tile-legend-heading">Board &amp; trail guide</p>
+        <div className="tile-legend" aria-label="Board markers and hazards explained">
+          <div className="tile-legend-item">
             <i className="legend-walkable legend-route-a" aria-hidden="true">
-              A
-            </i>{' '}
-            3★ trail
-          </span>
-          <span>
+              ★
+            </i>
+            <div className="tile-legend-copy">
+              <strong>3★ trail</strong>
+              <span>Shortest par path for 3 stars</span>
+            </div>
+          </div>
+          <div className="tile-legend-item">
             <i className="legend-alternate legend-route-b" aria-hidden="true">
-              B
-            </i>{' '}
-            Safe trail
-          </span>
-          <span>
-            <i className="legend-wall">
+              ~
+            </i>
+            <div className="tile-legend-copy">
+              <strong>Safe trail</strong>
+              <span>Easier detour route (1★–2★)</span>
+            </div>
+          </div>
+          <div className="tile-legend-item">
+            <i className="legend-apple" aria-hidden="true">
+              <Apple />
+            </i>
+            <div className="tile-legend-copy">
+              <strong>Apple</strong>
+              <span>Eat all red apples to open exit</span>
+            </div>
+          </div>
+          <div className="tile-legend-item">
+            <i className="legend-golden" aria-hidden="true">
+              <Sparkles />
+            </i>
+            <div className="tile-legend-copy">
+              <strong>Golden</strong>
+              <span>Bonus points &amp; 3★ target</span>
+            </div>
+          </div>
+          <div className="tile-legend-item">
+            <i className="legend-portal" aria-hidden="true">
+              <Sparkles />
+            </i>
+            <div className="tile-legend-copy">
+              <strong>Portal</strong>
+              <span>Step inside once lit to win</span>
+            </div>
+          </div>
+          <div className="tile-legend-item">
+            <i className="legend-wall" aria-hidden="true">
               <span />
-            </i>{' '}
-            Wall
-          </span>
-          <span>
-            <i className="legend-apple">
-              <Apple aria-hidden="true" />
-            </i>{' '}
-            Apple
-          </span>
-          <span>
-            <i className="legend-golden">
-              <Sparkles aria-hidden="true" />
-            </i>{' '}
-            Golden
-          </span>
-          <span>
-            <i className="legend-portal">
-              <Sparkles aria-hidden="true" />
-            </i>{' '}
-            Portal
-          </span>
-          <span>
-            <i className="legend-key">
-              <KeyRound aria-hidden="true" />
-            </i>{' '}
-            Key / Gate
-          </span>
-          <span>
-            <i className="legend-ice">
-              <Snowflake aria-hidden="true" />
-            </i>{' '}
-            Frost
-          </span>
-          <span>
-            <i className="legend-fragile">
+            </i>
+            <div className="tile-legend-copy">
+              <strong>Wall</strong>
+              <span>Solid wood block, cannot pass</span>
+            </div>
+          </div>
+          <div className="tile-legend-item">
+            <i className="legend-key" aria-hidden="true">
+              <KeyRound />
+            </i>
+            <div className="tile-legend-copy">
+              <strong>Key / Gate</strong>
+              <span>Collect key to unlock matching gate</span>
+            </div>
+          </div>
+          <div className="tile-legend-item">
+            <i className="legend-warp" aria-hidden="true">
+              <CircleDashed />
+            </i>
+            <div className="tile-legend-copy">
+              <strong>Warp A / B</strong>
+              <span>Teleports you to its paired pad</span>
+            </div>
+          </div>
+          <div className="tile-legend-item">
+            <i className="legend-ice" aria-hidden="true">
+              <Snowflake />
+            </i>
+            <div className="tile-legend-copy">
+              <strong>Frost</strong>
+              <span>Slides straight until blocked</span>
+            </div>
+          </div>
+          <div className="tile-legend-item">
+            <i className="legend-fragile" aria-hidden="true">
               <span />
-            </i>{' '}
-            Plank
-          </span>
-          <span>
-            <i className="legend-bird-rescue">
-              <Bird aria-hidden="true" />
-            </i>{' '}
-            Caged bird
-          </span>
-          <span>
-            <i className="legend-spike">
+            </i>
+            <div className="tile-legend-copy">
+              <strong>Plank</strong>
+              <span>Cracks once, drops into pit after</span>
+            </div>
+          </div>
+          <div className="tile-legend-item">
+            <i className="legend-bird-rescue" aria-hidden="true">
+              <Bird />
+            </i>
+            <div className="tile-legend-copy">
+              <strong>Caged bird</strong>
+              <span>Move onto cage to set bird free</span>
+            </div>
+          </div>
+          <div className="tile-legend-item">
+            <i className="legend-spike" aria-hidden="true">
               <span />
-            </i>{' '}
-            Thorns
-          </span>
-          <span>
-            <i className="legend-beetle">
-              <Bug aria-hidden="true" />
-            </i>{' '}
-            Beetle
-          </span>
+            </i>
+            <div className="tile-legend-copy">
+              <strong>Thorns</strong>
+              <span>Sharp hazard — touching ends run</span>
+            </div>
+          </div>
+          <div className="tile-legend-item">
+            <i className="legend-beetle" aria-hidden="true">
+              <Bug />
+            </i>
+            <div className="tile-legend-copy">
+              <strong>Beetle / Hawk</strong>
+              <span>Forest wildlife — stay clear</span>
+            </div>
+          </div>
+          <div className="tile-legend-item">
+            <i className="legend-pit" aria-hidden="true">
+              <span />
+            </i>
+            <div className="tile-legend-copy">
+              <strong>Pit</strong>
+              <span>Open burrow — falling ends run</span>
+            </div>
+          </div>
         </div>
         <section className="star-rating-guide" aria-label="Star ratings based on moves">
           <p className="star-rating-heading">
