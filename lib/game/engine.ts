@@ -712,6 +712,7 @@ export function findHintDirection(
       s.remainingApples.map(coordKey).sort().join(';'),
       (s.collectedKeys ?? []).slice().sort().join(';'),
       (s.rescuedBirds ?? []).slice().sort().join(';'),
+      (s.crackedTiles ?? []).slice().sort().join(';'),
       (s.collapsedTiles ?? []).slice().sort().join(';'),
       s.moves % 6,
     ].join('|')
@@ -719,7 +720,7 @@ export function findHintDirection(
   const visited = new Set<string>([stateHash(state)])
   let bestSafeDirection: Direction | null = null
   let expansions = 0
-  const maxExpansions = 1200
+  const maxExpansions = 3000
 
   while (queue.length > 0 && expansions < maxExpansions) {
     const node = queue.shift()!

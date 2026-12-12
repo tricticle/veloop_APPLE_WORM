@@ -27,6 +27,7 @@ import {
 } from 'react'
 import {
   coordKey,
+  DIRECTION_DELTAS,
   getDirectionBetween,
   getForestBugPosition,
   getObstaclePositionAtTurn,
@@ -35,8 +36,16 @@ import {
   isTimedSpikeActive,
   type Direction,
   type GameState,
+  type MoveEvent,
 } from '@/lib/game/engine'
 import type { Coordinate, GameLevel } from '@/lib/game/types'
+
+export type EatBurstInfo = {
+  x: number
+  y: number
+  type: 'normal' | 'golden'
+  key: number
+}
 
 type GameBoardProps = {
   level: GameLevel
@@ -46,6 +55,9 @@ type GameBoardProps = {
   justUndid?: boolean
   justReset?: boolean
   isPaused?: boolean
+  lastMoveEvent?: MoveEvent | null
+  blockedBumpCount?: number
+  eatBurst?: EatBurstInfo | null
   onMove?: (direction: Direction) => void
   onTouchStart?: TouchEventHandler<HTMLDivElement>
   onTouchEnd?: TouchEventHandler<HTMLDivElement>
@@ -343,6 +355,9 @@ export function GameBoard({
   justUndid = false,
   justReset = false,
   isPaused = false,
+  lastMoveEvent = null,
+  blockedBumpCount = 0,
+  eatBurst = null,
   onMove,
   onTouchStart,
   onTouchEnd,
@@ -486,6 +501,37 @@ export function GameBoard({
   const playerRevealPolylines =
     showPathReveal && state.routeTaken?.length ? splitContiguousPaths(state.routeTaken) : []
 
+  const headDelta = DIRECTION_DELTAS[headDirection]
+  const shouldGlide =
+    state.moves > 0 &&
+    !justUndid &&
+    !justReset &&
+    lastMoveEvent !== 'blocked' &&
+    lastMoveEvent !== 'teleport'
+  const shouldBump = lastMoveEvent === 'blocked' && blockedBumpCount > 0
+  const rigKey = shouldBump
+    ? `bump-${blockedBumpCount}`
+    : shouldGlide
+      ? `step-${state.moves}`
+      : 'idle'
+  const rigClassName = [
+    'worm-rig',
+    shouldBump ? 'worm-rig-blocked' : '',
+    shouldGlide
+      ? lastMoveEvent === 'ice'
+        ? 'worm-rig-ice-glide'
+        : 'worm-rig-glide'
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+  const rigStyle: CSSProperties = {
+    ['--glide-x' as string]: `${(-headDelta.x * 0.22).toFixed(3)}px`,
+    ['--glide-y' as string]: `${(-headDelta.y * 0.22).toFixed(3)}px`,
+    ['--bump-x' as string]: `${(headDelta.x * 0.1).toFixed(3)}px`,
+    ['--bump-y' as string]: `${(headDelta.y * 0.1).toFixed(3)}px`,
+  }
+
   const frameStyle: CSSProperties = {
     ['--board-cols' as string]: level.grid.columns,
     ['--board-rows' as string]: level.grid.rows,
@@ -498,6 +544,11 @@ export function GameBoard({
         className={`board-frame ${justUndid ? 'board-rewind' : ''} ${justReset ? 'board-reset-pulse' : ''} ${isPaused ? 'board-frame-paused' : ''}`}
         style={frameStyle}
       >
+        <span className="board-corner-pin pin-tl" aria-hidden="true" />
+        <span className="board-corner-pin pin-tr" aria-hidden="true" />
+        <span className="board-corner-pin pin-bl" aria-hidden="true" />
+        <span className="board-corner-pin pin-br" aria-hidden="true" />
+
         <div className="grove-ambient-particles" aria-hidden="true">
           <span className="grove-leaf-mote mote-1" />
           <span className="grove-leaf-mote mote-2" />
@@ -697,6 +748,7 @@ export function GameBoard({
 
                 {obstacle?.type === 'ice' && (
                   <span className="ice-tile-surface" aria-hidden="true">
+                    <span className="ice-glint" />
                     <Snowflake className="ice-flake-icon" />
                   </span>
                 )}
@@ -705,7 +757,9 @@ export function GameBoard({
                   <span
                     className={`fragile-plank ${isFragileCollapsed ? 'fragile-collapsed' : isFragileCracked ? 'fragile-cracked' : ''}`}
                     aria-hidden="true"
-                  />
+                  >
+                    {!isFragileCollapsed && <span className="fragile-fissure" />}
+                  </span>
                 )}
 
                 {obstacle?.type === 'teleport' && (
@@ -714,6 +768,7 @@ export function GameBoard({
                     aria-hidden="true"
                   >
                     <CircleDashed className="teleport-ring" />
+                    <span className="teleport-inner-ring" />
                     <span className="teleport-label">
                       {obstacle.pairId === 'warp-2' ? 'B' : 'A'}
                     </span>
@@ -741,6 +796,8 @@ export function GameBoard({
                     className={`spike-cluster ${isTimedSpike && !timedSpikeNextActive ? 'spike-retracted' : ''}`}
                     aria-hidden="true"
                   >
+                    <Triangle className="obstacle-spike-side spike-side-left" />
+                    <Triangle className="obstacle-spike-side spike-side-right" />
                     <Triangle className="obstacle-icon obstacle-spike-icon" />
                     {isTimedSpike && <span className="spike-pulse-dot" />}
                   </span>
@@ -758,6 +815,7 @@ export function GameBoard({
                       className={`gate-locked-token ${obstacle.color ? `gate-locked-${obstacle.color}` : ''}`}
                       aria-hidden="true"
                     >
+                      <span className="gate-bars" />
                       <LockKeyhole className="obstacle-icon obstacle-gate-icon" />
                     </span>
                   ))}
@@ -823,85 +881,87 @@ export function GameBoard({
               </g>
             )}
 
-            {/* Grounded ambient contact shadow under entire unified worm */}
-            <g opacity="0.28">
-              {wormChunks.map((chunk, idx) => (
-                <path key={`worm-drop-${idx}`} d={chunk.shadowPath} fill="#071d0e" />
-              ))}
-              <circle cx={hx} cy={hy + 0.045} r="0.34" fill="#071d0e" />
-            </g>
-
-            {/* Unified Continuous Worm Body + Tapered Tail (One Seamless Skin) */}
-            {wormChunks.map((chunk, idx) => (
-              <g key={`worm-chunk-${idx}`} className="worm-unified-body">
-                {/* Crisp forest-ink outer contour matching head outline */}
-                <path
-                  d={chunk.bodyPath}
-                  fill="#0e3b1b"
-                  stroke="#0e3b1b"
-                  strokeWidth={0.118}
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                />
-                {/* Shaded lower/belly rim */}
-                <path d={chunk.bodyPath} fill="#258e38" />
-                {/* Unified emerald midtone skin */}
-                <path d={chunk.midPath} fill="#4cd14f" />
-                {/* Continuous sunlit dorsal crown sheen */}
-                <path d={chunk.highlightPath} fill="#86ed5f" opacity="0.88" />
-                {/* Clean centered organic segment creases & soft dorsal sheen spots */}
-                {chunk.segments.map((seg, sIdx) => (
-                  <g
-                    key={seg.key}
-                    className="worm-body-segment"
-                    style={{ animationDelay: `${-sIdx * 0.14}s` }}
-                    transform={`translate(${seg.x.toFixed(3)}, ${seg.y.toFixed(3)}) rotate(${seg.angle.toFixed(1)})`}
-                  >
-                    <path
-                      d={`M -0.02 ${(-seg.radius * 0.72).toFixed(3)} Q 0.04 0 -0.02 ${(seg.radius * 0.72).toFixed(3)}`}
-                      fill="none"
-                      stroke="rgba(14, 68, 28, 0.22)"
-                      strokeWidth="0.024"
-                      strokeLinecap="round"
-                    />
-                    <ellipse
-                      cx="0"
-                      cy={(-seg.radius * 0.34).toFixed(3)}
-                      rx={(seg.radius * 0.42).toFixed(3)}
-                      ry={(seg.radius * 0.16).toFixed(3)}
-                      fill="rgba(222, 255, 166, 0.42)"
-                    />
-                  </g>
+            {/* Unified Worm Character Rig (Shadow + Seamless Body + Head Glide Together) */}
+            <g key={rigKey} className={rigClassName} style={rigStyle}>
+              {/* Grounded ambient contact shadow under entire unified worm */}
+              <g opacity="0.28">
+                {wormChunks.map((chunk, idx) => (
+                  <path key={`worm-drop-${idx}`} d={chunk.shadowPath} fill="#071d0e" />
                 ))}
+                <circle cx={hx} cy={hy + 0.045} r="0.34" fill="#071d0e" />
               </g>
-            ))}
 
-            {/* Apple crunch sparkle burst centered on head */}
-            {ateRecently && (
-              <g transform={`translate(${hx}, ${hy})`}>
-                <g key={`eat-burst-${state.moves}`} className="worm-eat-burst">
-                  <circle
-                    cx="0"
-                    cy="0"
-                    r="0.45"
-                    fill="none"
-                    stroke="#ffe47a"
-                    strokeWidth="0.036"
-                    strokeDasharray="0.11 0.11"
+              {/* Unified Continuous Worm Body + Tapered Tail (One Seamless Skin) */}
+              {wormChunks.map((chunk, idx) => (
+                <g key={`worm-chunk-${idx}`} className="worm-unified-body">
+                  {/* Crisp forest-ink outer contour matching head outline */}
+                  <path
+                    d={chunk.bodyPath}
+                    fill="#0e3b1b"
+                    stroke="#0e3b1b"
+                    strokeWidth={0.118}
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
                   />
-                  <circle cx="-0.36" cy="-0.28" r="0.044" fill="#fff4b0" />
-                  <circle cx="0.38" cy="-0.24" r="0.04" fill="#ff9e82" />
-                  <circle cx="0.28" cy="0.35" r="0.038" fill="#ffe47a" />
+                  {/* Shaded lower/belly rim */}
+                  <path d={chunk.bodyPath} fill="#258e38" />
+                  {/* Unified emerald midtone skin */}
+                  <path d={chunk.midPath} fill="#4cd14f" />
+                  {/* Continuous sunlit dorsal crown sheen */}
+                  <path d={chunk.highlightPath} fill="#86ed5f" opacity="0.88" />
+                  {/* Clean centered organic segment creases & soft dorsal sheen spots */}
+                  {chunk.segments.map((seg, sIdx) => (
+                    <g
+                      key={seg.key}
+                      className="worm-body-segment"
+                      style={{ animationDelay: `${-sIdx * 0.14}s` }}
+                      transform={`translate(${seg.x.toFixed(3)}, ${seg.y.toFixed(3)}) rotate(${seg.angle.toFixed(1)})`}
+                    >
+                      <path
+                        d={`M -0.02 ${(-seg.radius * 0.72).toFixed(3)} Q 0.04 0 -0.02 ${(seg.radius * 0.72).toFixed(3)}`}
+                        fill="none"
+                        stroke="rgba(14, 68, 28, 0.22)"
+                        strokeWidth="0.024"
+                        strokeLinecap="round"
+                      />
+                      <ellipse
+                        cx="0"
+                        cy={(-seg.radius * 0.34).toFixed(3)}
+                        rx={(seg.radius * 0.42).toFixed(3)}
+                        ry={(seg.radius * 0.16).toFixed(3)}
+                        fill="rgba(222, 255, 166, 0.42)"
+                      />
+                    </g>
+                  ))}
                 </g>
-              </g>
-            )}
+              ))}
 
-            {/* Sculpted Expressive Worm Head (Matching Skin, Proportions & Outline) */}
-            <g transform={`translate(${hx}, ${hy})`}>
-              <g
-                key={`head-${state.moves}-${state.worm.length}`}
-                className={`worm-svg-head ${headMoveClass}`}
-              >
+              {/* Apple crunch sparkle burst centered on head */}
+              {ateRecently && (
+                <g transform={`translate(${hx}, ${hy})`}>
+                  <g key={`eat-burst-${state.moves}`} className="worm-eat-burst">
+                    <circle
+                      cx="0"
+                      cy="0"
+                      r="0.45"
+                      fill="none"
+                      stroke="#ffe47a"
+                      strokeWidth="0.036"
+                      strokeDasharray="0.11 0.11"
+                    />
+                    <circle cx="-0.36" cy="-0.28" r="0.044" fill="#fff4b0" />
+                    <circle cx="0.38" cy="-0.24" r="0.04" fill="#ff9e82" />
+                    <circle cx="0.28" cy="0.35" r="0.038" fill="#ffe47a" />
+                  </g>
+                </g>
+              )}
+
+              {/* Sculpted Expressive Worm Head (Matching Skin, Proportions & Outline) */}
+              <g transform={`translate(${hx}, ${hy})`}>
+                <g
+                  key={`head-${state.moves}-${state.worm.length}`}
+                  className={`worm-svg-head ${headMoveClass}`}
+                >
                 {headDirection === 'up' || headDirection === 'down' ? (
                   <g transform={headDirection === 'down' ? 'scale(1, -1)' : undefined}>
                     {/* Cute bouncy crown feelers */}
@@ -1201,7 +1261,25 @@ export function GameBoard({
                 )}
               </g>
             </g>
+            </g>
           </svg>
+
+          {eatBurst && (
+            <div
+              key={`apple-burst-${eatBurst.key}`}
+              className={`apple-burst-layer ${eatBurst.type === 'golden' ? 'apple-burst-golden' : ''}`}
+              style={{
+                left: `${((eatBurst.x + 0.5) / level.grid.columns) * 100}%`,
+                top: `${((eatBurst.y + 0.5) / level.grid.rows) * 100}%`,
+              }}
+              aria-hidden="true"
+            >
+              <span className="apple-burst-ring" />
+              {Array.from({ length: 10 }, (_, idx) => (
+                <span key={idx} className={`apple-burst-particle burst-p-${idx}`} />
+              ))}
+            </div>
+          )}
 
           {Boolean(state.lastComboPoints && state.lastComboPoints > 0) && (
             <div

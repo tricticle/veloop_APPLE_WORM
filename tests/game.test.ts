@@ -418,4 +418,37 @@ describe('Deterministic New Mechanics', () => {
     assert.equal(afterSecond.state.lastComboPoints, 55) // 50 golden + 5 streak
     assert.equal(afterSecond.state.score, 65)
   })
+
+  it('provides valid off-path hints and preserves pre-failure position for single-step undo', () => {
+    // Off-path recovery check on a late level with obstacles
+    const level35 = LEVELS[34]
+    const init = createInitialState(level35)
+    const dir = findHintDirection(level35, init, 'optimal')
+    assert.ok(dir !== null, 'Expected a valid hint direction on level 35')
+    const moved = moveGame(level35, init, dir!)
+    assert.notEqual(moved.event, 'failed')
+
+    // Failing after valid moves preserves pre-failure worm position & moves count
+    const dangerLevel = makeTestLevel({
+      grid: { rows: 3, columns: 5 },
+      wormStart: [
+        { x: 1, y: 1 },
+        { x: 0, y: 1 },
+      ],
+      apples: [],
+      requiredApples: 0,
+      portal: { x: 4, y: 1 },
+      obstacles: [{ x: 3, y: 1, type: 'spike' }],
+    })
+    const step1 = moveGame(dangerLevel, createInitialState(dangerLevel), 'right')
+    assert.equal(step1.event, 'moved')
+    assert.equal(step1.state.moves, 1)
+
+    const failedStep = moveGame(dangerLevel, step1.state, 'right')
+    assert.equal(failedStep.event, 'failed')
+    assert.equal(failedStep.state.failureCause, 'thorn')
+    // Worm and move count stay at step1 so a single undo restores exact pre-failure state
+    assert.deepEqual(failedStep.state.worm, step1.state.worm)
+    assert.equal(failedStep.state.moves, 1)
+  })
 })

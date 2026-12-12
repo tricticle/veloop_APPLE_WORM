@@ -27,12 +27,14 @@ import {
   Pause,
   Play,
   RotateCcw,
+  ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
   Snowflake,
   Sparkles,
   Star,
   Target,
+  TriangleAlert,
   Trophy,
   Undo2,
   UserRound,
@@ -49,7 +51,7 @@ import {
 } from '@/app/actions/game'
 import { AchievementsView } from '@/components/game/achievements-view'
 import { BirdCompanion, type BirdMood } from '@/components/game/bird-companion'
-import { GameBoard } from '@/components/game/game-board'
+import { GameBoard, type EatBurstInfo } from '@/components/game/game-board'
 import { GameControls } from '@/components/game/game-controls'
 import { LeaderboardView, type LeaderboardEntry } from '@/components/game/leaderboard-view'
 import { LevelSelect } from '@/components/game/level-select'
@@ -135,39 +137,50 @@ function levelHeading(level: GameLevel) {
   return `Level ${String(level.id).padStart(2, '0')}`
 }
 
-const failureStories: Record<FailureCause, { title: string; description: string }> = {
+const failureStories: Record<
+  FailureCause,
+  { title: string; description: string; Icon: typeof TriangleAlert }
+> = {
   edge: {
     title: 'Off the trail!',
     description: 'The worm slipped beyond the path. Undo a step and find another way through.',
+    Icon: Compass,
   },
   moves: {
     title: 'Out of moves!',
     description: 'This run ran out of steps. Undo a step or give the maze another try.',
+    Icon: Footprints,
   },
   thorn: {
     title: 'A thorny surprise!',
     description: 'A bramble stopped the worm in its tracks. Undo a step and steer around it.',
+    Icon: TriangleAlert,
   },
   pit: {
     title: 'Down the burrow!',
     description: 'The plank gave way beneath the worm. Undo a step and choose another turn.',
+    Icon: ShieldAlert,
   },
   tail: {
     title: 'Tail chomp!',
     description: 'The worm doubled back and bit its own tail. Undo a step and take a wider loop.',
+    Icon: RotateCcw,
   },
   bird: {
     title: 'A swooping hawk!',
     description: 'A forest hawk crossed the trail. Undo a step and wait for a clear opening.',
+    Icon: Bird,
   },
   beetle: {
     title: 'Eaten by the beetle!',
     description: 'A hungry jungle beetle blocked the trail. Undo a step or steer around it.',
+    Icon: Bug,
   },
 }
 
 function playMoveFeedback(
   event: MoveEvent,
+  level: GameLevel,
   previous: GameState,
   next: GameState,
   soundEnabled: boolean,
@@ -184,16 +197,31 @@ function playMoveFeedback(
     triggerHaptic([18, 40, 22, 40, 36], hapticsEnabled)
     return
   }
+  if (event === 'blocked') {
+    playGameSound('blocked', soundEnabled)
+    triggerHaptic([12, 18], hapticsEnabled)
+    return
+  }
+
+  const portalJustOpened = !isPortalReady(level, previous) && isPortalReady(level, next)
+  const plankJustCracked = (next.crackedTiles?.length ?? 0) > (previous.crackedTiles?.length ?? 0)
+
   if (event === 'apple') {
-    const apple = previous.remainingApples.find(
-      ({ x, y }) => x === next.worm[0].x && y === next.worm[0].y,
+    const eatenApple = previous.remainingApples.find(
+      (apple) => !next.remainingApples.some((rem) => rem.x === apple.x && rem.y === apple.y),
     )
-    playAppleComboSound(next.combo ?? 1, apple?.type === 'golden', soundEnabled)
+    playAppleComboSound(next.combo ?? 1, eatenApple?.type === 'golden', soundEnabled)
+    if (portalJustOpened) {
+      window.setTimeout(() => playGameSound('portalOpen', soundEnabled), 140)
+    }
     triggerHaptic([12, 24, 14], hapticsEnabled)
     return
   }
   if (event === 'rescue') {
     playGameSound('rescue', soundEnabled)
+    if (portalJustOpened) {
+      window.setTimeout(() => playGameSound('portalOpen', soundEnabled), 180)
+    }
     triggerHaptic([14, 24, 18], hapticsEnabled)
     return
   }
@@ -212,7 +240,17 @@ function playMoveFeedback(
     triggerHaptic(10, hapticsEnabled)
     return
   }
-  if (event === 'moved' || event === 'incomplete-portal') {
+  if (event === 'incomplete-portal') {
+    playGameSound('locked', soundEnabled)
+    triggerHaptic([10, 20], hapticsEnabled)
+    return
+  }
+  if (plankJustCracked) {
+    playGameSound('crack', soundEnabled)
+    triggerHaptic([10, 16], hapticsEnabled)
+    return
+  }
+  if (event === 'moved') {
     playGameSound('move', soundEnabled)
     triggerHaptic(6, hapticsEnabled)
   }
@@ -252,6 +290,8 @@ export function GameApp({
   const [revealedStars, setRevealedStars] = useState(0)
   const [showPathReveal, setShowPathReveal] = useState(false)
   const [lastMoveEvent, setLastMoveEvent] = useState<MoveEvent | null>(null)
+  const [blockedBumpCount, setBlockedBumpCount] = useState(0)
+  const [eatBurst, setEatBurst] = useState<EatBurstInfo | null>(null)
   const [justUndid, setJustUndid] = useState(false)
   const [justReset, setJustReset] = useState(false)
   const [isPaused, setIsPaused] = useState(false)
@@ -275,6 +315,7 @@ export function GameApp({
   const shellRef = useRef<HTMLDivElement | null>(null)
   const busyRef = useRef(false)
   const stopMusicRef = useRef<(() => void) | null>(null)
+  const musicRequestedRef = useRef(false)
   const touchStart = useRef<{ x: number; y: number } | null>(null)
 
   const level = LEVELS[activeLevelId - 1]
@@ -304,6 +345,17 @@ export function GameApp({
       stopMusicRef.current = null
     }
   }, [])
+
+  useEffect(() => {
+    if (isPaused || !audioPreferences.musicEnabled) {
+      stopMusicRef.current?.()
+      stopMusicRef.current = null
+      return
+    }
+    if (musicRequestedRef.current && !stopMusicRef.current) {
+      stopMusicRef.current = startAmbientMusic()
+    }
+  }, [audioPreferences.musicEnabled, isPaused])
 
   useEffect(() => {
     if (!isFinished || !completion) {
@@ -339,11 +391,28 @@ export function GameApp({
       setIsBusy(true)
       setHintDirection(null)
       setNotice('')
+      musicRequestedRef.current = true
       if (audioPreferences.musicEnabled && !stopMusicRef.current) {
         stopMusicRef.current = startAmbientMusic()
       }
 
       const hapticsOn = audioPreferences.hapticsEnabled !== false
+
+      const triggerEatBurstIfAny = (prevState: GameState, nextState: GameState) => {
+        const eatenApple = prevState.remainingApples.find(
+          (apple) => !nextState.remainingApples.some((rem) => rem.x === apple.x && rem.y === apple.y),
+        )
+        if (eatenApple) {
+          setEatBurst({
+            x: eatenApple.x,
+            y: eatenApple.y,
+            type: eatenApple.type,
+            key: nextState.moves,
+          })
+        } else {
+          setEatBurst(null)
+        }
+      }
 
       try {
         if (user) {
@@ -355,7 +424,18 @@ export function GameApp({
           }
           const result = await moveGameAction(sessionId, direction)
           setLastMoveEvent(result.event)
-          playMoveFeedback(result.event, game, result.state, audioPreferences.soundEnabled, hapticsOn)
+          if (result.event === 'blocked') {
+            setBlockedBumpCount((c) => c + 1)
+          }
+          triggerEatBurstIfAny(game, result.state)
+          playMoveFeedback(
+            result.event,
+            level,
+            game,
+            result.state,
+            audioPreferences.soundEnabled,
+            hapticsOn,
+          )
           setGame(result.state)
           setHistory(result.history)
 
@@ -406,7 +486,18 @@ export function GameApp({
         } else {
           const result = moveGame(level, game, direction)
           setLastMoveEvent(result.event)
-          playMoveFeedback(result.event, game, result.state, audioPreferences.soundEnabled, hapticsOn)
+          if (result.event === 'blocked') {
+            setBlockedBumpCount((c) => c + 1)
+          }
+          triggerEatBurstIfAny(game, result.state)
+          playMoveFeedback(
+            result.event,
+            level,
+            game,
+            result.state,
+            audioPreferences.soundEnabled,
+            hapticsOn,
+          )
           if (
             [
               'moved',
@@ -503,14 +594,18 @@ export function GameApp({
     setIsPaused(false)
     setMobileGuideOpen(false)
     setLastMoveEvent(null)
+    setEatBurst(null)
     setHintDirection(null)
     setNotice('')
     setActiveView('adventure')
   }
 
   const handleUndo = useCallback(async () => {
-    if (isBusy || busyRef.current || isPaused) return
+    if (isBusy || busyRef.current || isPaused || isFinished) return
+    if (!isFailed && history.length === 0 && !(user && serverSessionId)) return
     setHintDirection(null)
+    setNotice('')
+    setEatBurst(null)
     setJustUndid(true)
     window.setTimeout(() => setJustUndid(false), 260)
     playGameSound('undo', audioPreferences.soundEnabled)
@@ -533,14 +628,17 @@ export function GameApp({
       return
     }
 
-    if (isFailed && !history.length) {
+    if (isFailed) {
       setGame((current) => ({
         ...current,
-        status: 'playing',
+        status: current.moves > 0 ? 'playing' : 'ready',
         failureCause: null,
         usedUndo: true,
-        feedback: 'Last move undone.',
+        lastComboPoints: 0,
+        lastEventDetail: '',
+        feedback: 'Stepped back safely — choose another turn.',
       }))
+      setLastMoveEvent('moved')
       return
     }
 
@@ -548,8 +646,19 @@ export function GameApp({
     if (previous) {
       setGame({ ...previous, usedUndo: true, feedback: 'Step undone.' })
       setHistory((current) => current.slice(0, -1))
+      setLastMoveEvent('moved')
     }
-  }, [audioPreferences.hapticsEnabled, audioPreferences.soundEnabled, history, isBusy, isFailed, isPaused, serverSessionId, user])
+  }, [
+    audioPreferences.hapticsEnabled,
+    audioPreferences.soundEnabled,
+    history,
+    isBusy,
+    isFailed,
+    isFinished,
+    isPaused,
+    serverSessionId,
+    user,
+  ])
 
   const restartLevel = useCallback(() => {
     if (serverSessionId && user) void abandonGameAction(serverSessionId).catch(() => undefined)
@@ -563,6 +672,7 @@ export function GameApp({
     setShowPathReveal(false)
     setIsPaused(false)
     setLastMoveEvent(null)
+    setEatBurst(null)
     setHintDirection(null)
     setNotice('')
   }, [audioPreferences.soundEnabled, level, serverSessionId, user])
@@ -690,8 +800,11 @@ export function GameApp({
 
   function changeAudioPreferences(next: PlayerSettings) {
     setAudioPreferences(next)
-    if (next.musicEnabled && !stopMusicRef.current) stopMusicRef.current = startAmbientMusic()
-    if (!next.musicEnabled) {
+    if (next.musicEnabled) {
+      musicRequestedRef.current = true
+      if (!isPaused && !stopMusicRef.current) stopMusicRef.current = startAmbientMusic()
+    } else {
+      musicRequestedRef.current = false
       stopMusicRef.current?.()
       stopMusicRef.current = null
     }
@@ -767,6 +880,25 @@ export function GameApp({
     settings: 'A few thoughtful preferences.',
   }
 
+  const levelMechanics: string[] = []
+  if (level.obstacles.some((o) => o.type === 'ice')) levelMechanics.push('Frost slide')
+  if (level.obstacles.some((o) => o.type === 'fragile')) levelMechanics.push('Fragile planks')
+  if (level.obstacles.some((o) => o.type === 'teleport')) levelMechanics.push('Warp pads')
+  if (level.obstacles.some((o) => o.type === 'key' || o.type === 'gate')) levelMechanics.push('Key & gates')
+  if (level.obstacles.some((o) => o.type === 'spike')) levelMechanics.push('Bramble thorns')
+  if (level.obstacles.some((o) => o.type === 'moving')) levelMechanics.push('Hawk patrol')
+  if (totalGolden > 0) levelMechanics.push('Golden apple')
+
+  const portalStatusLabel = portalOpen
+    ? 'Reach portal!'
+    : remainingApples > 0 && remainingBirds > 0
+      ? `${remainingApples} red · ${remainingBirds} bird left`
+      : remainingApples > 0
+        ? `${remainingApples} ${remainingApples === 1 ? 'apple' : 'apples'} left`
+        : `Free ${remainingBirds} ${remainingBirds === 1 ? 'bird' : 'birds'}`
+
+  const FailureIcon = failureStory?.Icon ?? TriangleAlert
+
   const trailGuideContent = (
     <>
       <BirdCompanion mood={birdMood} message={birdMessage} />
@@ -780,9 +912,17 @@ export function GameApp({
         </div>
         <h3>Two routes, one grove.</h3>
         <p>
-          Every trail has a clever 3★ shortcut and a safer 1★ route. Collect required apples
-          {level.requiredBirds > 0 ? ', free trapped birds,' : ''} and reach the portal.
+          <strong>Goal:</strong> {level.challengeText}
         </p>
+        {levelMechanics.length > 0 && (
+          <div className="trail-mechanics-list" aria-label="Active mechanics on this trail">
+            {levelMechanics.map((item) => (
+              <span key={item} className="trail-mechanic-tag">
+                {item}
+              </span>
+            ))}
+          </div>
+        )}
         {level.tutorialHint && (
           <p className="trail-tip-box" role="note">
             <Sparkles aria-hidden="true" />
@@ -1133,7 +1273,7 @@ export function GameApp({
                       ) : (
                         <LockKeyhole aria-hidden="true" />
                       )}
-                      {portalOpen ? 'Portal open' : `${remainingApples + remainingBirds} left`}
+                      {portalStatusLabel}
                     </span>
                   </div>
                 </div>
@@ -1184,6 +1324,9 @@ export function GameApp({
                 justUndid={justUndid}
                 justReset={justReset}
                 isPaused={isPaused}
+                lastMoveEvent={lastMoveEvent}
+                blockedBumpCount={blockedBumpCount}
+                eatBurst={eatBurst}
                 onMove={handleMove}
                 onTouchStart={handleTouchStart}
                 onTouchEnd={handleTouchEnd}
@@ -1268,7 +1411,13 @@ export function GameApp({
                       aria-labelledby="board-result-title"
                     >
                       <span className="board-result-emblem">
-                        <Sparkles aria-hidden="true" />
+                        {isFailed ? (
+                          <FailureIcon aria-hidden="true" />
+                        ) : completion?.stars === 3 ? (
+                          <Trophy aria-hidden="true" />
+                        ) : (
+                          <Sparkles aria-hidden="true" />
+                        )}
                       </span>
                       {isFinished && completion && (
                         <div
@@ -1304,22 +1453,40 @@ export function GameApp({
                               ? 'Brilliant trail-finding. Ready for the next puzzle?'
                               : 'You reached the end of the trail!'}
                       </p>
-                      {isFinished && completion && (
-                        <span className="board-result-moves">
-                          {game.moves} {game.moves === 1 ? 'move' : 'moves'} ·{' '}
-                          {completion.stars === 3
-                            ? '3★ optimal route'
-                            : completion.stars === 2
-                              ? '2★ scenic route'
-                              : '1★ safe route'}
-                        </span>
-                      )}
-                      {isFinished && completion && (
-                        <span className="board-result-reward">
-                          {completion.rewardCoins > 0
-                            ? `+${completion.rewardCoins} acorns · ${game.score.toLocaleString()} pts`
-                            : `${game.score.toLocaleString()} trail points`}
-                        </span>
+                      {isFailed ? (
+                        <div className="board-result-stats">
+                          <div className="result-stat-cell">
+                            <span>Progress</span>
+                            <strong>
+                              {normalDone}/{level.requiredApples} apples
+                            </strong>
+                          </div>
+                          <div className="result-stat-cell">
+                            <span>Steps taken</span>
+                            <strong>
+                              {game.moves}/{level.moveLimit}
+                            </strong>
+                          </div>
+                        </div>
+                      ) : (
+                        completion && (
+                          <div className="board-result-stats">
+                            <div className="result-stat-cell">
+                              <span>Moves · Par ≤{starThresholds.threeStars}</span>
+                              <strong>
+                                {game.moves} {game.moves === 1 ? 'move' : 'moves'}
+                              </strong>
+                            </div>
+                            <div className="result-stat-cell result-stat-gold">
+                              <span>
+                                {completion.rewardCoins > 0
+                                  ? `+${completion.rewardCoins} acorns`
+                                  : 'Trail score'}
+                              </span>
+                              <strong>{game.score.toLocaleString()} pts</strong>
+                            </div>
+                          </div>
+                        )
                       )}
                       {!user && isFinished && (
                         <Link href="/sign-up" className="board-result-save-link">
@@ -1329,11 +1496,9 @@ export function GameApp({
                       <div className="board-result-actions">
                         {isFailed ? (
                           <>
-                            {history.length > 0 && (
-                              <Button type="button" size="sm" variant="outline" onClick={handleUndo}>
-                                <Undo2 data-icon="inline-start" aria-hidden="true" /> Undo step
-                              </Button>
-                            )}
+                            <Button type="button" size="sm" variant="outline" onClick={handleUndo}>
+                              <Undo2 data-icon="inline-start" aria-hidden="true" /> Undo step
+                            </Button>
                             <Button type="button" size="sm" onClick={restartLevel}>
                               <RotateCcw data-icon="inline-start" aria-hidden="true" /> Try again
                             </Button>
@@ -1426,6 +1591,7 @@ export function GameApp({
                   disabled={movementDisabled}
                   busy={isBusy}
                   canUndo={history.length > 0 || isFailed}
+                  canPause={!isFinished && !isFailed}
                   isPaused={isPaused}
                   isFullscreen={isFullscreen}
                   hintDirection={hintDirection}

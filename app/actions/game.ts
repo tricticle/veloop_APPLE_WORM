@@ -283,19 +283,24 @@ export async function undoGameAction(sessionId: string) {
     }
 
     const stored = session.state
-    const previous = stored.history.at(-1)
-    if (session.status === 'FAILED' && !previous) {
+    if (session.status === 'FAILED') {
       const state: GameState = {
         ...stored.current,
-        status: 'playing',
+        status: stored.current.moves > 0 ? 'playing' : 'ready',
         failureCause: null,
         usedUndo: true,
-        feedback: 'Last move undone.',
+        lastComboPoints: 0,
+        lastEventDetail: '',
+        feedback: 'Stepped back safely — choose another turn.',
       }
       await tx
         .update(gameSessions)
         .set({
           state: { current: state, history: stored.history },
+          checkpointState: state,
+          moveCount: state.moves,
+          score: state.score,
+          applesCollected: state.collectedApples,
           usedUndo: true,
           status: 'ACTIVE',
           updatedAt: new Date(),
@@ -303,6 +308,8 @@ export async function undoGameAction(sessionId: string) {
         .where(and(eq(gameSessions.id, sessionId), eq(gameSessions.userId, userId)))
       return { state, history: stored.history }
     }
+
+    const previous = stored.history.at(-1)
     if (!previous) return { state: stored.current, history: stored.history }
     const history = stored.history.slice(0, -1)
     const restored: GameState = {

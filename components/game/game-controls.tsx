@@ -18,6 +18,7 @@ type GameControlsProps = {
   disabled?: boolean
   busy?: boolean
   canUndo: boolean
+  canPause?: boolean
   isPaused?: boolean
   isFullscreen?: boolean
   hintDirection: Direction | null
@@ -45,6 +46,7 @@ export function GameControls({
   disabled = false,
   busy = false,
   canUndo,
+  canPause = true,
   isPaused = false,
   isFullscreen = false,
   hintDirection,
@@ -101,6 +103,7 @@ export function GameControls({
           variant="outline"
           size="sm"
           className={`utility-button ${isPaused ? 'utility-button-active' : ''}`}
+          disabled={!canPause || busy}
           aria-pressed={isPaused}
           onClick={onPauseToggle}
         >
