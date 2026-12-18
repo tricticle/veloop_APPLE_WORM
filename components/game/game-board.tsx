@@ -7,14 +7,22 @@ import {
   ArrowRight,
   ArrowUp,
   Bird,
+  Box,
   Bug,
   CircleDashed,
+  Clock,
+  Disc,
+  Flame,
+  Gift,
   KeyRound,
   LockKeyhole,
   LockOpen,
+  Shield,
   Snowflake,
   Sparkles,
+  ToggleRight,
   Triangle,
+  Wind,
 } from 'lucide-react'
 import {
   useEffect,
@@ -34,12 +42,13 @@ import {
   getObstaclePositionAtTurn,
   isGateUnlocked,
   isPortalReady,
+  isPressurePlateHeld,
   isTimedSpikeActive,
   type Direction,
   type GameState,
   type MoveEvent,
 } from '@/lib/game/engine'
-import type { Coordinate, GameLevel } from '@/lib/game/types'
+import type { AppleType, Coordinate, GameLevel, WormSkinId } from '@/lib/game/types'
 import {
   computeCrawlingWormPoints,
   computeWormRail,
@@ -51,13 +60,60 @@ import {
 export type EatBurstInfo = {
   x: number
   y: number
-  type: 'normal' | 'golden'
+  type: AppleType | 'revive' | 'doubleReward' | 'coin' | 'achievement'
   key: number
+}
+
+const WORM_SKIN_PALETTES: Record<
+  WormSkinId,
+  { outline: string; rim: string; mid: string; sheen: string; feeler: string; pupil: string }
+> = {
+  emerald: {
+    outline: '#0e3b1b',
+    rim: '#258e38',
+    mid: '#4cd14f',
+    sheen: '#86ed5f',
+    feeler: '#a6fa68',
+    pupil: '#10321a',
+  },
+  golden: {
+    outline: '#5c3906',
+    rim: '#c48112',
+    mid: '#f3b733',
+    sheen: '#fde274',
+    feeler: '#fff1a6',
+    pupil: '#432804',
+  },
+  cobalt: {
+    outline: '#0d2654',
+    rim: '#2359ad',
+    mid: '#4993f2',
+    sheen: '#8fd0ff',
+    feeler: '#bfe6ff',
+    pupil: '#0c1f40',
+  },
+  berry: {
+    outline: '#4b0f35',
+    rim: '#a6266b',
+    mid: '#e64d94',
+    sheen: '#ff96c5',
+    feeler: '#ffc2df',
+    pupil: '#380a26',
+  },
+  frost: {
+    outline: '#0f3642',
+    rim: '#278299',
+    mid: '#57c9df',
+    sheen: '#aef2ff',
+    feeler: '#d7f9ff',
+    pupil: '#0a2933',
+  },
 }
 
 type GameBoardProps = {
   level: GameLevel
   state: GameState
+  skin?: WormSkinId
   hintDirection?: Direction | null
   showPathReveal?: boolean
   justUndid?: boolean
@@ -399,6 +455,7 @@ function buildUnifiedWormGeometry(
 export function GameBoard({
   level,
   state,
+  skin = 'emerald',
   hintDirection = null,
   showPathReveal = false,
   justUndid = false,
@@ -413,6 +470,7 @@ export function GameBoard({
   resultOverlay,
   pauseOverlay,
 }: GameBoardProps) {
+  const skinPalette = WORM_SKIN_PALETTES[skin] ?? WORM_SKIN_PALETTES.emerald
   const stageRef = useRef<HTMLDivElement | null>(null)
   const [frameWidthPx, setFrameWidthPx] = useState<number | null>(null)
 
@@ -533,7 +591,7 @@ export function GameBoard({
   }, [level.grid.columns, level.grid.rows])
 
   const wormPositions = new Map(state.worm.map((segment, index) => [coordKey(segment), index]))
-  const applePositions = new Map(level.apples.map((apple) => [coordKey(apple), apple]))
+  const applePositions = new Map(state.remainingApples.map((apple) => [coordKey(apple), apple]))
   const wallPositions = new Set(
     level.obstacles.filter((obstacle) => obstacle.type === 'wall').map(coordKey),
   )
@@ -541,11 +599,14 @@ export function GameBoard({
   const collapsedSet = new Set(state.collapsedTiles ?? [])
   const collectedKeySet = new Set(state.collectedKeys ?? [])
   const rescuedBirdSet = new Set(state.rescuedBirds ?? [])
+  const pushBlockSet = new Set((state.pushBlocks ?? []).map(coordKey))
+  const removedObstacleSet = new Set(state.removedObstacles ?? [])
 
   const obstaclePositions = new Map<string, GameLevel['obstacles'][number]>()
   const nextBirdPositions = new Set<string>()
 
   for (const obstacle of level.obstacles) {
+    if (obstacle.type === 'pushBlock' || removedObstacleSet.has(coordKey(obstacle))) continue
     const currentPos = getObstaclePositionAtTurn(obstacle, state.moves)
     obstaclePositions.set(coordKey(currentPos), obstacle)
     if (obstacle.type === 'moving' && obstacle.path && obstacle.path.length > 1) {
@@ -562,9 +623,9 @@ export function GameBoard({
   const beetlePosition = getForestBugPosition(level)
 
   const portalReady = isPortalReady(level, state)
-  const remainingNormalApples = state.remainingApples.filter((a) => a.type === 'normal').length
+  const remainingGoalApples = state.remainingApples.filter((a) => a.type !== 'golden').length
   const remainingBirds = Math.max(0, level.requiredBirds - rescuedBirdSet.size)
-  const remainingToUnlock = remainingNormalApples + remainingBirds
+  const remainingToUnlock = remainingGoalApples + remainingBirds
 
   const head = state.worm[0]
   const neck = state.worm[1]
@@ -765,6 +826,12 @@ export function GameBoard({
               }
             }
 
+            const hasPushBlock = pushBlockSet.has(key)
+            const plateHeld =
+              obstacle?.type === 'pressurePlate'
+                ? isPressurePlateHeld(level, state, obstacle.keyId ?? 'amber-key')
+                : false
+
             return (
               <div
                 key={key}
@@ -781,6 +848,7 @@ export function GameBoard({
                   isBestRoute ? 'optimal trail' : isAlternateRoute ? 'detour trail' : '',
                   isHead ? 'worm head' : isWorm ? 'worm body' : '',
                   hasApple ? `${apple?.type ?? 'normal'} apple` : '',
+                  hasPushBlock ? 'movable timber crate' : '',
                   isPortal ? (portalReady ? 'open exit portal' : 'sealed exit portal') : '',
                   obstacle?.type === 'moving'
                     ? 'swooping hawk hazard'
@@ -792,29 +860,35 @@ export function GameBoard({
                           : 'locked gate'
                         : obstacle?.type === 'key' && !keyCollected
                           ? `${obstacle.color ?? 'amber'} key`
-                          : obstacle?.type === 'teleport'
-                            ? 'paired warp stone'
-                            : obstacle?.type === 'ice'
-                              ? 'frost slide tile'
-                              : obstacle?.type === 'fragile'
-                                ? isFragileCollapsed
-                                  ? 'collapsed plank hollow'
-                                  : isFragileCracked
-                                    ? 'cracked fragile plank'
-                                    : 'fragile plank bridge'
-                                : obstacle?.type === 'trappedBird'
-                                  ? birdRescued
-                                    ? 'freed bird nest'
-                                    : 'caged bird friend, step here to rescue'
-                                  : obstacle?.type === 'spike'
-                                    ? isTimedSpike
-                                      ? timedSpikeNextActive
-                                        ? 'active pulsing bramble'
-                                        : 'retracted pulsing bramble'
-                                      : 'bramble spike'
-                                    : obstacle?.type
-                                      ? `${obstacle.type} obstacle`
-                                      : '',
+                          : obstacle?.type === 'switch'
+                            ? 'gate switch lever'
+                            : obstacle?.type === 'pressurePlate'
+                              ? 'pressure plate'
+                              : obstacle?.type === 'oneWay'
+                                ? `one way wind arch ${obstacle.allowedDirection ?? 'right'}`
+                                : obstacle?.type === 'teleport'
+                                  ? 'paired warp stone'
+                                  : obstacle?.type === 'ice'
+                                    ? 'frost slide tile'
+                                    : obstacle?.type === 'fragile'
+                                      ? isFragileCollapsed
+                                        ? 'collapsed plank hollow'
+                                        : isFragileCracked
+                                          ? 'cracked fragile plank'
+                                          : 'fragile plank bridge'
+                                      : obstacle?.type === 'trappedBird'
+                                        ? birdRescued
+                                          ? 'freed bird nest'
+                                          : 'caged bird friend, step here to rescue'
+                                        : obstacle?.type === 'spike'
+                                          ? isTimedSpike
+                                            ? timedSpikeNextActive
+                                              ? 'active pulsing bramble'
+                                              : 'retracted pulsing bramble'
+                                            : 'bramble spike'
+                                          : obstacle?.type
+                                            ? `${obstacle.type} obstacle`
+                                            : '',
                   hasBeetle ? 'beetle hazard, avoid touching' : '',
                 ]
                   .filter(Boolean)
@@ -851,11 +925,29 @@ export function GameBoard({
               >
                 {hasApple && apple && (
                   <span
-                    className={`apple-token ${apple.type === 'golden' ? 'apple-golden' : ''}`}
+                    className={`apple-token ${
+                      apple.type === 'golden'
+                        ? 'apple-golden'
+                        : apple.type === 'time'
+                          ? 'apple-time'
+                          : apple.type === 'mystery'
+                            ? 'apple-mystery'
+                            : apple.type === 'mega'
+                              ? 'apple-mega'
+                              : ''
+                    }`}
                     aria-hidden="true"
                   >
                     <span className="apple-gloss" />
-                    <Apple />
+                    {apple.type === 'time' ? (
+                      <Clock />
+                    ) : apple.type === 'mystery' ? (
+                      <Gift />
+                    ) : apple.type === 'mega' ? (
+                      <Flame />
+                    ) : (
+                      <Apple />
+                    )}
                     {apple.type === 'golden' && <Sparkles className="apple-sparkle" />}
                   </span>
                 )}
@@ -956,6 +1048,68 @@ export function GameBoard({
                   </span>
                 )}
 
+                {obstacle?.type === 'switch' && (
+                  <span
+                    className={`key-token ${collectedKeySet.has(obstacle.keyId ?? '') ? 'opacity-35' : ''}`}
+                    aria-hidden="true"
+                    title="Gate switch lever"
+                  >
+                    <ToggleRight />
+                  </span>
+                )}
+
+                {obstacle?.type === 'pressurePlate' && (
+                  <span
+                    className={`flex items-center justify-center rounded-md border px-1 py-0.5 ${
+                      plateHeld
+                        ? 'border-amber-300 bg-amber-400/30 text-amber-200'
+                        : 'border-amber-700/60 bg-amber-950/50 text-amber-400/75'
+                    }`}
+                    aria-hidden="true"
+                    title="Pressure pad"
+                  >
+                    <Disc className="h-4 w-4" />
+                  </span>
+                )}
+
+                {obstacle?.type === 'oneWay' && (
+                  <span
+                    className="flex items-center justify-center rounded-md border border-sky-400/45 bg-sky-500/20 text-sky-200"
+                    aria-hidden="true"
+                    title={`One-way wind (${obstacle.allowedDirection ?? 'right'})`}
+                  >
+                    {obstacle.allowedDirection === 'left' ? (
+                      <ArrowLeft className="h-4 w-4" />
+                    ) : obstacle.allowedDirection === 'up' ? (
+                      <ArrowUp className="h-4 w-4" />
+                    ) : obstacle.allowedDirection === 'down' ? (
+                      <ArrowDown className="h-4 w-4" />
+                    ) : (
+                      <Wind className="h-4 w-4" />
+                    )}
+                  </span>
+                )}
+
+                {hasPushBlock && (
+                  <span
+                    className="flex h-[74%] w-[74%] items-center justify-center rounded-lg border border-amber-300/60 bg-gradient-to-br from-amber-700 to-amber-950 text-amber-100 shadow-md"
+                    aria-hidden="true"
+                    title="Pushable timber crate"
+                  >
+                    <Box className="h-4 w-4" />
+                  </span>
+                )}
+
+                {isHead && Boolean(state.shieldCharges && state.shieldCharges > 0) && (
+                  <span
+                    className="pointer-events-none absolute right-0.5 top-0.5 z-20 rounded-full bg-sky-500/80 p-0.5 text-white shadow"
+                    aria-hidden="true"
+                    title="Safe Move Shield active"
+                  >
+                    <Shield className="h-3 w-3" />
+                  </span>
+                )}
+
                 {isBirdNextTarget && !obstacle && (
                   <span
                     className="bird-next-marker"
@@ -994,9 +1148,9 @@ export function GameBoard({
           >
             <defs>
               <radialGradient id="worm-head-fill" cx="38%" cy="30%" r="72%">
-                <stop offset="0%" stopColor="#86ed5f" />
-                <stop offset="56%" stopColor="#4cd14f" />
-                <stop offset="100%" stopColor="#258e38" />
+                <stop offset="0%" stopColor={skinPalette.sheen} />
+                <stop offset="56%" stopColor={skinPalette.mid} />
+                <stop offset="100%" stopColor={skinPalette.rim} />
               </radialGradient>
             </defs>
 
@@ -1024,21 +1178,21 @@ export function GameBoard({
               {/* Unified Continuous Worm Body + Tapered Tail (One Seamless Skin) */}
               {wormChunks.map((chunk, idx) => (
                 <g key={`worm-chunk-${idx}`} className="worm-unified-body">
-                  {/* Crisp forest-ink outer contour matching head outline */}
+                  {/* Crisp outer contour matching head outline */}
                   <path
                     d={chunk.bodyPath}
-                    fill="#0e3b1b"
-                    stroke="#0e3b1b"
+                    fill={skinPalette.outline}
+                    stroke={skinPalette.outline}
                     strokeWidth={0.118}
                     strokeLinejoin="round"
                     strokeLinecap="round"
                   />
                   {/* Shaded lower/belly rim */}
-                  <path d={chunk.bodyPath} fill="#258e38" />
-                  {/* Unified emerald midtone skin */}
-                  <path d={chunk.midPath} fill="#4cd14f" />
+                  <path d={chunk.bodyPath} fill={skinPalette.rim} />
+                  {/* Unified midtone skin */}
+                  <path d={chunk.midPath} fill={skinPalette.mid} />
                   {/* Continuous sunlit dorsal crown sheen */}
-                  <path d={chunk.highlightPath} fill="#86ed5f" opacity="0.88" />
+                  <path d={chunk.highlightPath} fill={skinPalette.sheen} opacity="0.88" />
                   {/* Clean centered organic segment creases & soft dorsal sheen spots */}
                   {chunk.segments.map((seg, sIdx) => (
                     <g
@@ -1059,7 +1213,7 @@ export function GameBoard({
                         cy={(-seg.radius * 0.34).toFixed(3)}
                         rx={(seg.radius * 0.42).toFixed(3)}
                         ry={(seg.radius * 0.16).toFixed(3)}
-                        fill="rgba(222, 255, 166, 0.42)"
+                        fill="rgba(255, 255, 255, 0.36)"
                       />
                     </g>
                   ))}
@@ -1079,22 +1233,21 @@ export function GameBoard({
                       <path
                         d="M -0.14 -0.30 Q -0.19 -0.40 -0.10 -0.41 M 0.14 -0.30 Q 0.19 -0.40 0.10 -0.41"
                         fill="none"
-                        stroke="#0e3b1b"
+                        stroke={skinPalette.outline}
                         strokeWidth="0.042"
                         strokeLinecap="round"
                       />
-                      <circle cx="-0.10" cy="-0.41" r="0.044" fill="#a6fa68" stroke="#0e3b1b" strokeWidth="0.025" />
-                      <circle cx="0.10" cy="-0.41" r="0.044" fill="#a6fa68" stroke="#0e3b1b" strokeWidth="0.025" />
+                      <circle cx="-0.10" cy="-0.41" r="0.044" fill={skinPalette.feeler} stroke={skinPalette.outline} strokeWidth="0.025" />
+                      <circle cx="0.10" cy="-0.41" r="0.044" fill={skinPalette.feeler} stroke={skinPalette.outline} strokeWidth="0.025" />
                     </g>
 
-                    {/* Head silhouette with exact matching #0e3b1b outline & unified emerald skin */}
                     <ellipse
                       cx="0"
                       cy="0"
                       rx="0.355"
                       ry="0.34"
                       fill="url(#worm-head-fill)"
-                      stroke="#0e3b1b"
+                      stroke={skinPalette.outline}
                       strokeWidth="0.059"
                     />
                     <ellipse
@@ -1241,22 +1394,22 @@ export function GameBoard({
                       <path
                         d="M -0.04 -0.32 Q 0 -0.42 0.08 -0.40 M -0.14 -0.28 Q -0.18 -0.38 -0.09 -0.38"
                         fill="none"
-                        stroke="#0e3b1b"
+                        stroke={skinPalette.outline}
                         strokeWidth="0.04"
                         strokeLinecap="round"
                       />
-                      <circle cx="0.08" cy="-0.40" r="0.042" fill="#a6fa68" stroke="#0e3b1b" strokeWidth="0.025" />
-                      <circle cx="-0.09" cy="-0.38" r="0.038" fill="#a6fa68" stroke="#0e3b1b" strokeWidth="0.025" />
+                      <circle cx="0.08" cy="-0.40" r="0.042" fill={skinPalette.feeler} stroke={skinPalette.outline} strokeWidth="0.025" />
+                      <circle cx="-0.09" cy="-0.38" r="0.038" fill={skinPalette.feeler} stroke={skinPalette.outline} strokeWidth="0.025" />
                     </g>
 
-                    {/* Head silhouette with exact matching #0e3b1b outline & unified emerald skin */}
+                    {/* Head silhouette matching equipped skin outline */}
                     <ellipse
                       cx="0"
                       cy="0"
                       rx="0.355"
                       ry="0.34"
                       fill="url(#worm-head-fill)"
-                      stroke="#0e3b1b"
+                      stroke={skinPalette.outline}
                       strokeWidth="0.059"
                     />
                     <ellipse

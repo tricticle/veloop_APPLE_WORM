@@ -11,6 +11,7 @@ import {
   Check,
   ChevronRight,
   CircleDashed,
+  Clock,
   Coins,
   Compass,
   Eye,
@@ -52,12 +53,19 @@ import {
 } from '@/app/actions/game'
 import { AchievementsView } from '@/components/game/achievements-view'
 import { BirdCompanion, type BirdMood } from '@/components/game/bird-companion'
+import { BoosterBar } from '@/components/game/booster-bar'
 import { GameBoard, type EatBurstInfo } from '@/components/game/game-board'
 import { GameControls } from '@/components/game/game-controls'
 import { LeaderboardView, type LeaderboardEntry } from '@/components/game/leaderboard-view'
 import { LevelSelect } from '@/components/game/level-select'
 import { RewardsView, type RewardHistoryItem } from '@/components/game/rewards-view'
 import { SettingsView } from '@/components/game/settings-view'
+import { RewardClaimModal } from '@/components/rewards/reward-claim-modal'
+import {
+  RewardedAdModal,
+  type AdVerifySuccessPayload,
+  type PendingAdOpportunity,
+} from '@/components/rewards/rewarded-ad-modal'
 import { Button } from '@/components/ui/button'
 import { authClient } from '@/lib/auth-client'
 import {
@@ -82,7 +90,17 @@ import {
   type MoveEvent,
   type PlayerSettings,
 } from '@/lib/game/engine'
-import { LEVELS, type GameLevel } from '@/lib/game/levels'
+import {
+  BONUS_LEVELS,
+  getDailyChallengeDateKey,
+  getDailyChallengeLevel,
+  getLevel,
+  LEVELS,
+  type GameLevel,
+} from '@/lib/game/levels'
+import { saveOfflineRun } from '@/lib/game/offline-store'
+import type { RewardPlacement } from '@/lib/game/reward-types'
+import type { BoosterInventory, BoosterType, WormSkinId } from '@/lib/game/types'
 
 type PlayerProfile = {
   currentLevel: number
@@ -123,6 +141,10 @@ type GameAppProps = {
   economyConfig: EconomyConfig
   adsAvailable: boolean
   leaderboard: LeaderboardEntry[]
+  initialLevelId?: number
+  initialDaily?: boolean
+  initialEquippedSkin?: WormSkinId
+  initialBoosters?: BoosterInventory
 }
 
 const navItems: Array<{ key: View; label: string; Icon: typeof Gamepad2 }> = [
@@ -135,7 +157,7 @@ const navItems: Array<{ key: View; label: string; Icon: typeof Gamepad2 }> = [
 ]
 
 function levelHeading(level: GameLevel) {
-  return `Level ${String(level.id).padStart(2, '0')}`
+  return level.id >= 1000 ? 'Daily' : `Level ${String(level.id).padStart(2, '0')}`
 }
 
 const failureStories: Record<
@@ -149,17 +171,22 @@ const failureStories: Record<
   },
   moves: {
     title: 'Out of moves!',
-    description: 'This run ran out of steps. Undo a step or give the maze another try.',
+    description: 'This run ran out of steps. Undo a step, watch an ad for extra moves, or retry.',
     Icon: Footprints,
+  },
+  time: {
+    title: 'Out of time!',
+    description: 'The chrono timer hit zero. Watch an ad to revive with bonus time or retry.',
+    Icon: Clock,
   },
   thorn: {
     title: 'A thorny surprise!',
-    description: 'A bramble stopped the worm in its tracks. Undo a step and steer around it.',
+    description: 'A bramble stopped the worm in its tracks. Undo a step or revive at checkpoint.',
     Icon: TriangleAlert,
   },
   pit: {
     title: 'Down the burrow!',
-    description: 'The plank gave way beneath the worm. Undo a step and choose another turn.',
+    description: 'The plank gave way beneath the worm. Undo a step or revive at checkpoint.',
     Icon: ShieldAlert,
   },
   tail: {
@@ -268,18 +295,39 @@ export function GameApp({
   economyConfig,
   adsAvailable,
   leaderboard,
+  initialLevelId,
+  initialDaily,
+  initialEquippedSkin = 'emerald',
+  initialBoosters = { safeMove: 1, extraMove: 1, removeObstacle: 1 },
 }: GameAppProps) {
   const router = useRouter()
+  const resolvedStartLevel = initialDaily
+    ? getDailyChallengeLevel(getDailyChallengeDateKey())
+    : initialLevelId
+      ? getLevel(initialLevelId)
+      : initialActiveGame?.levelId
+        ? getLevel(initialActiveGame.levelId)
+        : LEVELS[0]
+
+  const shouldUseActive =
+    initialActiveGame &&
+    !initialDaily &&
+    (!initialLevelId || initialLevelId === initialActiveGame.levelId)
+
   const [activeView, setActiveView] = useState<View>('adventure')
-  const [activeLevelId, setActiveLevelId] = useState(initialActiveGame?.levelId ?? 1)
+  const [activeLevelId, setActiveLevelId] = useState(resolvedStartLevel.id)
   const [game, setGame] = useState<GameState>(
-    initialActiveGame?.state ?? createInitialState(LEVELS[0]),
+    shouldUseActive ? initialActiveGame!.state : createInitialState(resolvedStartLevel),
   )
-  const [history, setHistory] = useState<GameState[]>(initialActiveGame?.history ?? [])
+  const [history, setHistory] = useState<GameState[]>(
+    shouldUseActive ? initialActiveGame!.history : [],
+  )
   const [serverSessionId, setServerSessionId] = useState<string | null>(
-    initialActiveGame?.sessionId ?? null,
+    shouldUseActive ? initialActiveGame!.sessionId : null,
   )
   const [profile, setProfile] = useState<PlayerProfile | null>(initialProfile)
+  const [equippedSkin, setEquippedSkin] = useState<WormSkinId>(initialEquippedSkin)
+  const [boosters, setBoosters] = useState<BoosterInventory>(initialBoosters)
   const [completedLevels, setCompletedLevels] = useState(initialCompletedLevels)
   const [levelStats, setLevelStats] = useState(initialLevelStats)
   const [rewardHistory, setRewardHistory] = useState(initialRewardHistory)
@@ -303,6 +351,32 @@ export function GameApp({
   const [isBusy, setIsBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [signOutPending, setSignOutPending] = useState(false)
+  const [timeRemaining, setTimeRemaining] = useState<number | null>(
+    resolvedStartLevel.timeLimitSeconds ?? null,
+  )
+  const prevBonusTimeRef = useRef(0)
+
+  // Rewarded Ad & Claim Modals
+  const [adModalState, setAdModalState] = useState<{
+    open: boolean
+    placement: RewardPlacement
+    verifyUrl: string
+    opportunity: PendingAdOpportunity | null
+  }>({ open: false, placement: 'REVIVE', verifyUrl: '/api/rewards/ad/verify', opportunity: null })
+  const [claimModalState, setClaimModalState] = useState<{
+    open: boolean
+    title: string
+    message: string
+    coinsAwarded?: number
+    scoreAwarded?: number
+    boosterName?: string
+    newBalance?: number
+  }>({ open: false, title: 'Reward Claimed!', message: '' })
+  const [doubleScoreClaimed, setDoubleScoreClaimed] = useState(false)
+  const [doubleCoinsClaimed, setDoubleCoinsClaimed] = useState(false)
+  const [revivedUsedThisRun, setRevivedUsedThisRun] = useState(false)
+  const [serverSyncDisabled, setServerSyncDisabled] = useState(false)
+
   const [audioPreferences, setAudioPreferences] = useState<PlayerSettings>(
     initialProfile?.settings ?? {
       soundEnabled: true,
@@ -319,12 +393,13 @@ export function GameApp({
   const musicRequestedRef = useRef(false)
   const touchStart = useRef<{ x: number; y: number } | null>(null)
 
-  const level = LEVELS[activeLevelId - 1]
+  const level = getLevel(activeLevelId)
   const unlockedThrough = Math.max(guestUnlockedThrough, profile?.currentLevel ?? 1)
   const isFinished = game.status === 'completed'
   const isFailed = game.status === 'failed'
   const movementDisabled = isBusy || isFinished || isFailed || isPaused
 
+  const effectiveMoveLimit = level.moveLimit + (game.extraMovesGranted ?? 0)
   const normalDone = countNormalCollected(level, game)
   const goldenDone = countGoldenCollected(level, game)
   const totalGolden = level.apples.filter((a) => a.type === 'golden').length
@@ -346,6 +421,42 @@ export function GameApp({
       stopMusicRef.current = null
     }
   }, [])
+
+  // Sync extra bonus seconds from chrono 'time' apples
+  useEffect(() => {
+    const nextBonus = game.bonusTimeSeconds ?? 0
+    if (nextBonus > prevBonusTimeRef.current && timeRemaining !== null) {
+      const diff = nextBonus - prevBonusTimeRef.current
+      setTimeRemaining((prev) => (prev !== null ? prev + diff : null))
+    }
+    prevBonusTimeRef.current = nextBonus
+  }, [game.bonusTimeSeconds, timeRemaining])
+
+  // Timed level countdown loop
+  useEffect(() => {
+    if (!level.timeLimitSeconds || isPaused || game.status !== 'playing') return
+    const timer = window.setInterval(() => {
+      setTimeRemaining((prev) => {
+        if (prev === null) return null
+        if (prev <= 1) {
+          setGame((curr) =>
+            curr.status === 'playing'
+              ? {
+                  ...curr,
+                  status: 'failed',
+                  failureCause: 'time',
+                  feedback: 'Time ran out! Watch an ad to revive with +12s or restart.',
+                }
+              : curr,
+          )
+          playGameSound('failure', audioPreferences.soundEnabled)
+          return 0
+        }
+        return prev - 1
+      })
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [audioPreferences.soundEnabled, game.status, isPaused, level.timeLimitSeconds])
 
   useEffect(() => {
     if (isPaused || !audioPreferences.musicEnabled) {
@@ -416,14 +527,26 @@ export function GameApp({
       }
 
       try {
-        if (user) {
+        const online = typeof navigator === 'undefined' ? true : navigator.onLine
+        const canTryServer = online && !serverSyncDisabled
+        if (canTryServer) {
           let sessionId = serverSessionId
           if (!sessionId) {
-            const started = await startGameAction(activeLevelId)
-            sessionId = started.sessionId
-            setServerSessionId(sessionId)
+            try {
+              const started = await startGameAction(activeLevelId)
+              sessionId = started.sessionId
+              setServerSessionId(sessionId)
+            } catch (startErr) {
+              if (startErr instanceof Error && startErr.message.includes('Unauthorized')) {
+                setServerSyncDisabled(true)
+                sessionId = null
+              } else {
+                throw startErr
+              }
+            }
           }
-          const result = await moveGameAction(sessionId, direction)
+          if (sessionId) {
+            const result = await moveGameAction(sessionId, direction)
           setLastMoveEvent(result.event)
           if (result.event === 'blocked') {
             setBlockedBumpCount((c) => c + 1)
@@ -484,7 +607,9 @@ export function GameApp({
               playGameSound('coin', audioPreferences.soundEnabled)
             }
           }
+          }
         } else {
+          // Local/Offline fallback engine move
           const result = moveGame(level, game, direction)
           setLastMoveEvent(result.event)
           if (result.event === 'blocked') {
@@ -550,16 +675,27 @@ export function GameApp({
               },
             }))
             setGuestUnlockedThrough((current) => Math.max(current, Math.min(50, activeLevelId + 1)))
+            void saveOfflineRun({
+              id: `offline-${activeLevelId}-${Date.now()}`,
+              levelId: activeLevelId,
+              stars,
+              score: result.state.score,
+              moves: result.state.moves,
+              completedAt: new Date().toISOString(),
+            }).catch(() => undefined)
           }
         }
       } catch {
-        setNotice('Your move could not be saved. Check your connection and try again.')
+        // Fallback offline/transient move
+        const fallback = moveGame(level, game, direction)
+        setGame(fallback.state)
+        setNotice('Saved locally — sync will resume when connection returns.')
       } finally {
         busyRef.current = false
         setIsBusy(false)
       }
     },
-    [activeLevelId, audioPreferences, game, isBusy, isPaused, level, levelStats, serverSessionId, user],
+    [activeLevelId, audioPreferences, game, isBusy, isPaused, level, levelStats, serverSessionId, serverSyncDisabled],
   )
 
   const togglePause = useCallback(() => {
@@ -584,10 +720,11 @@ export function GameApp({
   }, [])
 
   function selectLevel(levelId: number) {
-    if (levelId > unlockedThrough) return
-    if (serverSessionId && user) void abandonGameAction(serverSessionId).catch(() => undefined)
-    setActiveLevelId(levelId)
-    setGame(createInitialState(LEVELS[levelId - 1]))
+    if (levelId <= 50 && levelId > unlockedThrough) return
+    const nextLevel = getLevel(levelId)
+    if (serverSessionId) void abandonGameAction(serverSessionId).catch(() => undefined)
+    setActiveLevelId(nextLevel.id)
+    setGame(createInitialState(nextLevel))
     setHistory([])
     setServerSessionId(null)
     setCompletion(null)
@@ -598,12 +735,17 @@ export function GameApp({
     setEatBurst(null)
     setHintDirection(null)
     setNotice('')
+    setDoubleScoreClaimed(false)
+    setDoubleCoinsClaimed(false)
+    setRevivedUsedThisRun(false)
+    setTimeRemaining(nextLevel.timeLimitSeconds ?? null)
+    prevBonusTimeRef.current = 0
     setActiveView('adventure')
   }
 
   const handleUndo = useCallback(async () => {
     if (isBusy || busyRef.current || isPaused || isFinished) return
-    if (!isFailed && history.length === 0 && !(user && serverSessionId)) return
+    if (!isFailed && history.length === 0 && !serverSessionId) return
     setHintDirection(null)
     setNotice('')
     setEatBurst(null)
@@ -612,7 +754,7 @@ export function GameApp({
     playGameSound('undo', audioPreferences.soundEnabled)
     triggerHaptic(10, audioPreferences.hapticsEnabled !== false)
 
-    if (user && serverSessionId) {
+    if (serverSessionId) {
       busyRef.current = true
       setIsBusy(true)
       try {
@@ -658,11 +800,10 @@ export function GameApp({
     isFinished,
     isPaused,
     serverSessionId,
-    user,
   ])
 
   const restartLevel = useCallback(() => {
-    if (serverSessionId && user) void abandonGameAction(serverSessionId).catch(() => undefined)
+    if (serverSessionId) void abandonGameAction(serverSessionId).catch(() => undefined)
     setJustReset(true)
     window.setTimeout(() => setJustReset(false), 260)
     playGameSound('toggle', audioPreferences.soundEnabled)
@@ -676,7 +817,12 @@ export function GameApp({
     setEatBurst(null)
     setHintDirection(null)
     setNotice('')
-  }, [audioPreferences.soundEnabled, level, serverSessionId, user])
+    setDoubleScoreClaimed(false)
+    setDoubleCoinsClaimed(false)
+    setRevivedUsedThisRun(false)
+    setTimeRemaining(level.timeLimitSeconds ?? null)
+    prevBonusTimeRef.current = 0
+  }, [audioPreferences.soundEnabled, level, serverSessionId])
 
   const showHint = useCallback(() => {
     if (isPaused || isFinished || isFailed) return
@@ -690,6 +836,143 @@ export function GameApp({
         : 'No clear path from here. Undo a move or restart this trail.',
     )
   }, [audioPreferences.safeHint, audioPreferences.soundEnabled, game, isFailed, isFinished, isPaused, level])
+
+  const ensureSessionForAction = useCallback(async () => {
+    if (serverSessionId) return serverSessionId
+    const started = await startGameAction(activeLevelId)
+    setServerSessionId(started.sessionId)
+    return started.sessionId
+  }, [activeLevelId, serverSessionId])
+
+  const handleUseBooster = useCallback(
+    async (booster: BoosterType) => {
+      if (isPaused || isFinished) return
+      try {
+        const sid = await ensureSessionForAction()
+        const res = await fetch(`/api/games/${sid}/booster`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ booster }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok || !data?.applied) {
+          setNotice(data?.error ?? 'Could not activate booster.')
+          return
+        }
+        playGameSound('booster', audioPreferences.soundEnabled)
+        setGame(data.state)
+        if (data.boosters) setBoosters(data.boosters)
+        setNotice(data.detail ?? 'Booster active!')
+      } catch {
+        setNotice('Boosters require an active online connection or signed-in profile.')
+      }
+    },
+    [audioPreferences.soundEnabled, ensureSessionForAction, isFinished, isPaused],
+  )
+
+  const handleBuyHintWithCoins = useCallback(async () => {
+    if (isPaused || isFinished || isFailed) return
+    try {
+      const sid = await ensureSessionForAction()
+      const res = await fetch(`/api/games/${sid}/hint`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ method: 'COINS' }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setNotice(data?.error ?? 'Not enough acorns for a hint.')
+        return
+      }
+      if (typeof data.balance === 'number') {
+        setProfile((prev) => (prev ? { ...prev, coins: data.balance } : prev))
+      }
+      showHint()
+    } catch {
+      setNotice('Unable to purchase hint right now.')
+    }
+  }, [ensureSessionForAction, isFailed, isFinished, isPaused, showHint])
+
+  const triggerSessionAd = useCallback(
+    async (placement: RewardPlacement, actionSlug?: string) => {
+      try {
+        const sid = await ensureSessionForAction()
+        const reqUrl = actionSlug
+          ? `/api/games/${sid}/${actionSlug}/request`
+          : '/api/rewards/ad/request'
+        const verifyUrl = actionSlug
+          ? `/api/games/${sid}/${actionSlug}/verify`
+          : '/api/rewards/ad/verify'
+
+        const res = await fetch(reqUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: actionSlug ? '{}' : JSON.stringify({ placement, sessionId: sid, levelId: activeLevelId }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) {
+          setNotice(data?.error ?? 'Ad reward not available right now.')
+          return
+        }
+        setAdModalState({
+          open: true,
+          placement,
+          verifyUrl,
+          opportunity: data as PendingAdOpportunity,
+        })
+      } catch {
+        setNotice('Ad rewards require an active connection.')
+      }
+    },
+    [activeLevelId, ensureSessionForAction],
+  )
+
+  const handleAdVerified = useCallback(
+    (result: AdVerifySuccessPayload) => {
+      setAdModalState((prev) => ({ ...prev, open: false }))
+      if (result.updatedState) {
+        setGame(result.updatedState)
+      }
+      if (typeof result.newBalance === 'number') {
+        setProfile((prev) => (prev ? { ...prev, coins: result.newBalance } : prev))
+      }
+      if (result.rewardType === 'REVIVE') {
+        setRevivedUsedThisRun(true)
+        if (level.timeLimitSeconds) setTimeRemaining((prev) => Math.max(12, prev ?? 12))
+        playGameSound('revive', audioPreferences.soundEnabled)
+      } else if (result.rewardType === 'EXTRA_MOVES') {
+        playGameSound('booster', audioPreferences.soundEnabled)
+      } else if (result.rewardType === 'DOUBLE_SCORE') {
+        setDoubleScoreClaimed(true)
+        setCompletion((prev) =>
+          prev ? { ...prev, score: prev.score + result.scoreAwarded } : prev,
+        )
+        playGameSound('doubleReward', audioPreferences.soundEnabled)
+      } else if (result.rewardType === 'DOUBLE_COINS') {
+        setDoubleCoinsClaimed(true)
+        setCompletion((prev) =>
+          prev ? { ...prev, rewardCoins: prev.rewardCoins + result.coinsAwarded } : prev,
+        )
+        playGameSound('doubleReward', audioPreferences.soundEnabled)
+      } else if (result.rewardType === 'BOOSTER') {
+        setBoosters((prev) => ({ ...prev, safeMove: prev.safeMove + 1 }))
+        playGameSound('booster', audioPreferences.soundEnabled)
+      } else if (result.rewardType === 'HINT') {
+        showHint()
+      }
+
+      setClaimModalState({
+        open: true,
+        title: 'Reward Unlocked!',
+        message: result.message,
+        coinsAwarded: result.coinsAwarded,
+        scoreAwarded: result.scoreAwarded,
+        boosterName: result.grantedBooster ? 'Safe Move Shield' : undefined,
+        newBalance: result.newBalance,
+      })
+    },
+    [audioPreferences.soundEnabled, level.timeLimitSeconds, showHint],
+  )
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -1348,14 +1631,22 @@ export function GameApp({
                     <span>Moves</span>
                     <strong>
                       {game.moves}
-                      <small>/{level.moveLimit}</small>
+                      <small>/{effectiveMoveLimit}</small>
                     </strong>
                   </div>
-                  <div className="quick-stat">
-                    <Target aria-hidden="true" />
-                    <span>3★ Par</span>
-                    <strong>≤{starThresholds.threeStars}</strong>
-                  </div>
+                  {timeRemaining !== null ? (
+                    <div className="quick-stat hud-objective-timer">
+                      <Clock aria-hidden="true" />
+                      <span>Time</span>
+                      <strong>{timeRemaining}s</strong>
+                    </div>
+                  ) : (
+                    <div className="quick-stat">
+                      <Target aria-hidden="true" />
+                      <span>3★ Par</span>
+                      <strong>≤{starThresholds.threeStars}</strong>
+                    </div>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -1369,6 +1660,20 @@ export function GameApp({
               </div>
             </header>
 
+            <BoosterBar
+              boosters={boosters}
+              shieldCharges={game.shieldCharges ?? 0}
+              coins={profile?.coins ?? 0}
+              hintCoinCost={economyConfig.hintCoinCost}
+              equippedSkin={equippedSkin}
+              adsAvailable={adsAvailable}
+              disabled={movementDisabled}
+              onUseBooster={handleUseBooster}
+              onBuyHintWithCoins={handleBuyHintWithCoins}
+              onWatchAdHint={() => void triggerSessionAd('HINT', 'hint')}
+              onWatchAdBooster={() => void triggerSessionAd('BOOSTER')}
+            />
+
             {/* Maximum-Space Dynamic Board Stage */}
             <div className="arena-board-wrap">
               {notice && (
@@ -1381,6 +1686,7 @@ export function GameApp({
               <GameBoard
                 level={level}
                 state={game}
+                skin={equippedSkin}
                 hintDirection={hintDirection}
                 showPathReveal={showPathReveal && isFinished}
                 justUndid={justUndid}
@@ -1550,6 +1856,34 @@ export function GameApp({
                           </div>
                         )
                       )}
+                      {isFinished && completion && game.scoreBreakdown && (
+                        <div className="score-breakdown-grid" aria-label="Score breakdown">
+                          <div className="score-breakdown-cell">
+                            <span>Apples</span>
+                            <strong>+{game.scoreBreakdown.applePoints}</strong>
+                          </div>
+                          <div className="score-breakdown-cell">
+                            <span>Base</span>
+                            <strong>+{game.scoreBreakdown.completionBase}</strong>
+                          </div>
+                          {game.scoreBreakdown.perfectBonus > 0 && (
+                            <div className="score-breakdown-cell">
+                              <span>3★ Perfect</span>
+                              <strong>+{game.scoreBreakdown.perfectBonus}</strong>
+                            </div>
+                          )}
+                          <div className="score-breakdown-cell">
+                            <span>Speed</span>
+                            <strong>+{game.scoreBreakdown.lowMovesBonus}</strong>
+                          </div>
+                          {game.scoreBreakdown.noReviveBonus > 0 && (
+                            <div className="score-breakdown-cell">
+                              <span>No Revive</span>
+                              <strong>+{game.scoreBreakdown.noReviveBonus}</strong>
+                            </div>
+                          )}
+                        </div>
+                      )}
                       {!user && isFinished && (
                         <Link href="/sign-up" className="board-result-save-link">
                           Save this run <ArrowUpRight aria-hidden="true" />
@@ -1558,6 +1892,27 @@ export function GameApp({
                       <div className="board-result-actions">
                         {isFailed ? (
                           <>
+                            {economyConfig.reviveEnabled && adsAvailable && !revivedUsedThisRun && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                onClick={() => void triggerSessionAd('REVIVE', 'revive')}
+                              >
+                                <Sparkles data-icon="inline-start" aria-hidden="true" /> Watch Ad &amp; Revive
+                              </Button>
+                            )}
+                            {(game.failureCause === 'moves' || game.failureCause === 'time') &&
+                              economyConfig.extraMovesEnabled &&
+                              adsAvailable && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => void triggerSessionAd('EXTRA_MOVES', 'extra-moves')}
+                                >
+                                  +{economyConfig.extraMoves} Moves Ad
+                                </Button>
+                              )}
                             <Button type="button" size="sm" variant="outline" onClick={handleUndo}>
                               <Undo2 data-icon="inline-start" aria-hidden="true" /> Undo step
                             </Button>
@@ -1567,7 +1922,7 @@ export function GameApp({
                           </>
                         ) : (
                           <>
-                            {level.id < unlockedThrough ? (
+                            {level.id < unlockedThrough && level.id < 55 ? (
                               <Button
                                 type="button"
                                 size="sm"
@@ -1583,6 +1938,26 @@ export function GameApp({
                               >
                                 Choose a maze{' '}
                                 <ChevronRight data-icon="inline-end" aria-hidden="true" />
+                              </Button>
+                            )}
+                            {economyConfig.doubleScoreEnabled && adsAvailable && !doubleScoreClaimed && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => void triggerSessionAd('DOUBLE_SCORE', 'double-score')}
+                              >
+                                <Sparkles data-icon="inline-start" aria-hidden="true" /> 2x Score Ad
+                              </Button>
+                            )}
+                            {economyConfig.doubleCoinsEnabled && adsAvailable && !doubleCoinsClaimed && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => void triggerSessionAd('DOUBLE_COINS', 'double-coins')}
+                              >
+                                <Coins data-icon="inline-start" aria-hidden="true" /> 2x Acorns Ad
                               </Button>
                             )}
                             <Button type="button" size="sm" variant="outline" onClick={restartLevel}>
@@ -1743,10 +2118,12 @@ export function GameApp({
           {activeView === 'levels' && (
             <LevelSelect
               levels={LEVELS}
+              bonusLevels={BONUS_LEVELS}
               unlockedThrough={unlockedThrough}
               completedLevels={completedLevels}
               levelStats={levelStats}
               onSelect={selectLevel}
+              onSelectDaily={() => selectLevel(getDailyChallengeLevel(getDailyChallengeDateKey()).id)}
             />
           )}
           {activeView === 'rewards' && (
@@ -1756,6 +2133,9 @@ export function GameApp({
               signedIn={Boolean(user)}
               adsAvailable={adsAvailable}
               history={rewardHistory}
+              onCoinsUpdated={(nextBal) =>
+                setProfile((prev) => (prev ? { ...prev, coins: nextBal } : prev))
+              }
             />
           )}
           {activeView === 'achievements' && (
@@ -1846,6 +2226,25 @@ export function GameApp({
           </div>
         </div>
       )}
+      <RewardedAdModal
+        open={adModalState.open}
+        placement={adModalState.placement}
+        opportunity={adModalState.opportunity}
+        verifyUrl={adModalState.verifyUrl}
+        onClose={() => setAdModalState((prev) => ({ ...prev, open: false }))}
+        onVerified={handleAdVerified}
+      />
+
+      <RewardClaimModal
+        open={claimModalState.open}
+        title={claimModalState.title}
+        message={claimModalState.message}
+        coinsAwarded={claimModalState.coinsAwarded}
+        scoreAwarded={claimModalState.scoreAwarded}
+        boosterName={claimModalState.boosterName}
+        newBalance={claimModalState.newBalance}
+        onClose={() => setClaimModalState((prev) => ({ ...prev, open: false }))}
+      />
     </div>
   )
 }

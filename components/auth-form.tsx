@@ -5,14 +5,14 @@ import { useRouter } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { authClient } from '@/lib/auth-client'
 
 type AuthFormProps = {
   mode: 'sign-in' | 'sign-up'
   gameName: string
+  redirectTo?: string
 }
 
-export function AuthForm({ mode, gameName }: AuthFormProps) {
+export function AuthForm({ mode, gameName, redirectTo = '/dashboard' }: AuthFormProps) {
   const router = useRouter()
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -27,19 +27,31 @@ export function AuthForm({ mode, gameName }: AuthFormProps) {
     setIsPending(true)
 
     try {
-      const result = isSignUp
-        ? await authClient.signUp.email({ name: name.trim(), email: email.trim(), password })
-        : await authClient.signIn.email({ email: email.trim(), password })
+      const endpoint = isSignUp ? '/api/auth/register' : '/api/auth/login'
+      const payload = isSignUp
+        ? { name: name.trim(), email: email.trim(), password }
+        : { email: email.trim(), password }
 
-      if (result.error) {
-        setErrorMessage('We couldn’t complete that request. Check your details and try again.')
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      const data = await response.json().catch(() => ({}))
+
+      if (!response.ok) {
+        setErrorMessage(
+          typeof data?.error === 'string' && data.error
+            ? data.error
+            : 'We couldn’t complete that request. Check your details and try again.',
+        )
         return
       }
 
-      router.push('/')
+      router.push(redirectTo)
       router.refresh()
     } catch {
-      setErrorMessage('We couldn’t complete that request. Check your details and try again.')
+      setErrorMessage('We couldn’t complete that request. Check your connection and try again.')
     } finally {
       setIsPending(false)
     }
@@ -89,14 +101,24 @@ export function AuthForm({ mode, gameName }: AuthFormProps) {
             minLength={8}
             required
           />
-          {isSignUp && <FieldDescription>Use at least 8 characters. Your game progress will be saved to your account.</FieldDescription>}
+          {isSignUp && (
+            <FieldDescription>
+              Use at least 8 characters. Your stars, skins, and acorn balance stay saved.
+            </FieldDescription>
+          )}
         </Field>
       </FieldGroup>
-      {errorMessage && <p className="auth-error" role="alert">{errorMessage}</p>}
+      {errorMessage && (
+        <p className="auth-error" role="alert">
+          {errorMessage}
+        </p>
+      )}
       <Button className="auth-submit" type="submit" size="lg" disabled={isPending}>
         {isPending ? 'One moment…' : isSignUp ? 'Create your account' : 'Sign in'}
       </Button>
-      <p className="auth-footnote">By continuing, you agree to play kindly and keep your account secure.</p>
+      <p className="auth-footnote">
+        By continuing, you agree to play fairly and keep your account secure.
+      </p>
       <span className="sr-only">{gameName}</span>
     </form>
   )

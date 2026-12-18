@@ -2,6 +2,9 @@ export type SoundName =
   | 'move'
   | 'apple'
   | 'golden'
+  | 'timeApple'
+  | 'mysteryApple'
+  | 'megaApple'
   | 'portal'
   | 'portalOpen'
   | 'locked'
@@ -12,6 +15,7 @@ export type SoundName =
   | 'complete'
   | 'toggle'
   | 'key'
+  | 'switch'
   | 'gate'
   | 'teleport'
   | 'ice'
@@ -21,6 +25,10 @@ export type SoundName =
   | 'star1'
   | 'star2'
   | 'star3'
+  | 'revive'
+  | 'booster'
+  | 'doubleReward'
+  | 'achievement'
 
 let context: AudioContext | null = null
 
@@ -66,6 +74,9 @@ const soundNotes: Record<SoundName, number[]> = {
   move: [392],
   apple: [523.25, 659.25],
   golden: [659.25, 783.99, 987.77, 1318.51],
+  timeApple: [587.33, 739.99, 987.77],
+  mysteryApple: [523.25, 622.25, 783.99, 1046.5],
+  megaApple: [440, 554.37, 659.25, 880],
   portal: [440, 554.37, 659.25],
   portalOpen: [523.25, 659.25, 987.77],
   locked: [246.94, 220],
@@ -76,6 +87,7 @@ const soundNotes: Record<SoundName, number[]> = {
   complete: [523.25, 659.25, 783.99, 1046.5],
   toggle: [440],
   key: [698.46, 880, 1046.5],
+  switch: [523.25, 783.99],
   gate: [329.63, 440, 523.25],
   teleport: [440, 659.25, 880, 1174.66],
   ice: [783.99, 987.77, 1174.66],
@@ -85,20 +97,32 @@ const soundNotes: Record<SoundName, number[]> = {
   star1: [587.33],
   star2: [739.99],
   star3: [987.77, 1174.66],
+  revive: [440, 554.37, 659.25, 880, 1174.66],
+  booster: [587.33, 880, 1174.66],
+  doubleReward: [659.25, 880, 1046.5, 1318.51, 1567.98],
+  achievement: [523.25, 659.25, 783.99, 1046.5, 1318.51],
 }
 
 const brightHarmonicSounds = new Set<SoundName>([
   'apple',
   'golden',
+  'timeApple',
+  'mysteryApple',
+  'megaApple',
   'portal',
   'portalOpen',
   'complete',
   'key',
+  'switch',
   'rescue',
   'star1',
   'star2',
   'star3',
   'coin',
+  'revive',
+  'booster',
+  'doubleReward',
+  'achievement',
 ])
 
 export function playGameSound(name: SoundName, enabled: boolean) {

@@ -1,4 +1,7 @@
+'use client'
+
 import { Compass, Headphones, Music2, Smartphone, Volume2 } from 'lucide-react'
+import { NetworkStatusTag, PWAInstallButton } from '@/components/pwa/pwa-manager'
 import type { PlayerSettings } from '@/lib/game/types'
 
 type SettingsViewProps = {
@@ -19,8 +22,12 @@ export function SettingsView({ gameName, settings, signedIn, onChange }: Setting
             Your preferences are{' '}
             {signedIn
               ? 'saved to your account.'
-              : 'kept for this visit only. Sign in to sync them across devices.'}
+              : 'kept for this session. Sign in to sync across devices.'}
           </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <NetworkStatusTag />
+          <PWAInstallButton />
         </div>
       </div>
 
@@ -134,7 +141,7 @@ export function SettingsView({ gameName, settings, signedIn, onChange }: Setting
           <strong>{gameName}</strong>
           <p>
             Keyboard: arrow keys or WASD. Mobile: swipe the board, tap adjacent tiles, or use the
-            direction pad. Reduced-motion preferences are respected automatically.
+            direction pad. Offline PWA shell caching is active; rewarded ads pause while offline.
           </p>
         </div>
       </div>

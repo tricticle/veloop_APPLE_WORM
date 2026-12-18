@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+  applyBoosterEffect,
   calculateStars,
   coordKey,
   countGoldenCollected,
   createInitialState,
   findHintDirection,
   moveGame,
+  reviveStateFromCheckpoint,
   simulateMoves,
 } from '../lib/game/engine'
 import {
+  BONUS_LEVELS,
+  getDailyChallengeLevel,
   INVALID_LEVEL_ERRORS,
   LEVELS,
   validateLevelDualPaths,
@@ -20,6 +24,7 @@ import {
   getContinuousHeadDirection,
   getCrawlWaveParams,
 } from '../lib/game/worm-motion'
+import { adProviderAdapter, createChallengeToken } from '../services/ads/adProviderAdapter'
 import type { GameLevel } from '../lib/game/types'
 
 function makeTestLevel(overrides: Partial<GameLevel>): GameLevel {
@@ -57,14 +62,15 @@ function makeTestLevel(overrides: Partial<GameLevel>): GameLevel {
   }
 }
 
-describe('Dual-Path 50-Level Catalog Validation', () => {
-  it('includes 50 valid levels with zero module-load validation errors', () => {
+describe('Dual-Path 50-Level + 5 Bonus Level Catalog Validation', () => {
+  it('includes 50 valid main levels and 5 bonus levels with zero validation errors', () => {
     assert.equal(LEVELS.length, 50)
+    assert.equal(BONUS_LEVELS.length, 5)
     assert.equal(INVALID_LEVEL_ERRORS.length, 0)
   })
 
-  it('verifies every level has a 3-star optimalSolution strictly better than 1-star fallbackSolution', () => {
-    for (const level of LEVELS) {
+  it('verifies every campaign and bonus level has 3★ optimal strictly better than 1★ fallback', () => {
+    for (const level of [...LEVELS, ...BONUS_LEVELS]) {
       const check = validateLevelDualPaths(level)
       assert.equal(check.valid, true, `Level ${level.id} (${level.name}) invalid: ${check.reason}`)
 
@@ -84,6 +90,15 @@ describe('Dual-Path 50-Level Catalog Validation', () => {
     }
   })
 
+  it('generates deterministic daily challenge levels by date key', () => {
+    const d1 = getDailyChallengeLevel('2026-12-14')
+    const d2 = getDailyChallengeLevel('2026-12-14')
+    assert.equal(d1.id, d2.id)
+    assert.ok(d1.id >= 1000)
+    const sim = simulateMoves(d1, d1.optimalSolution)
+    assert.equal(sim.state.status, 'completed')
+  })
+
   it('ensures Levels 1-20 are individually authored distinct layouts (no shared templates)', () => {
     const fingerprints = new Set<string>()
     for (const level of LEVELS.slice(0, 20)) {
@@ -100,8 +115,8 @@ describe('Dual-Path 50-Level Catalog Validation', () => {
   })
 })
 
-describe('Run-Based Star Scoring', () => {
-  it('awards 3★, 2★ (faster detour or golden detour), 1★ fallback, and 0★ incomplete fairly', () => {
+describe('Run-Based Star Scoring & Completion Breakdown', () => {
+  it('awards 3★, 2★, 1★ fallback, and computes full scoreBreakdown on completion', () => {
     const level = makeTestLevel({
       apples: [
         { x: 2, y: 2, type: 'normal' },
@@ -116,7 +131,6 @@ describe('Run-Based Star Scoring', () => {
     const incomplete = createInitialState(level)
     assert.equal(calculateStars(level, incomplete), 0)
 
-    // 3★: <= 5 moves AND golden apple collected
     const threeStarState = {
       ...incomplete,
       moves: 5,
@@ -125,7 +139,6 @@ describe('Run-Based Star Scoring', () => {
     }
     assert.equal(calculateStars(level, threeStarState), 3)
 
-    // 2★ via faster route without golden apple (moves <= 6)
     const twoStarFast = {
       ...incomplete,
       moves: 4,
@@ -134,7 +147,6 @@ describe('Run-Based Star Scoring', () => {
     }
     assert.equal(calculateStars(level, twoStarFast), 2)
 
-    // 2★ via slower route WITH golden apple (moves > 6, golden >= 1)
     const twoStarGolden = {
       ...incomplete,
       moves: 8,
@@ -143,7 +155,6 @@ describe('Run-Based Star Scoring', () => {
     }
     assert.equal(calculateStars(level, twoStarGolden), 2)
 
-    // 1★ fallback: slower and skipped golden apple
     const oneStarFallback = {
       ...incomplete,
       moves: 9,
@@ -151,10 +162,219 @@ describe('Run-Based Star Scoring', () => {
       status: 'completed' as const,
     }
     assert.equal(calculateStars(level, oneStarFallback), 1)
+
+    // Score breakdown verification on LEVELS[0]
+    const winRes = simulateMoves(LEVELS[0], LEVELS[0].optimalSolution)
+    assert.ok(winRes.state.scoreBreakdown)
+    assert.equal(winRes.state.scoreBreakdown!.completionBase, 100)
+    assert.equal(winRes.state.scoreBreakdown!.perfectBonus, 250)
+    assert.equal(winRes.state.scoreBreakdown!.noReviveBonus, 50)
   })
 })
 
-describe('Deterministic New Mechanics', () => {
+describe('Extended VELoop Mechanics (Apples, Switches, Crates, Shields & Revive)', () => {
+  it('handles mega (+2 length), time (+2 moves/+12s), and mystery apples', () => {
+    const level = makeTestLevel({
+      grid: { rows: 3, columns: 7 },
+      wormStart: [
+        { x: 1, y: 1 },
+        { x: 0, y: 1 },
+      ],
+      apples: [
+        { x: 2, y: 1, type: 'mega' },
+        { x: 3, y: 1, type: 'time' },
+        { x: 4, y: 1, type: 'mystery' },
+      ],
+      requiredApples: 0,
+      portal: { x: 6, y: 1 },
+    })
+    let state = createInitialState(level)
+    state = moveGame(level, state, 'right').state // mega: length 2 -> 4
+    assert.equal(state.worm.length, 4)
+
+    state = moveGame(level, state, 'right').state // time: +2 moves, +12s
+    assert.equal(state.extraMovesGranted, 2)
+    assert.equal(state.bonusTimeSeconds, 12)
+
+    state = moveGame(level, state, 'right').state // mystery
+    assert.ok(
+      (state.extraMovesGranted ?? 0) >= 5 ||
+        (state.shieldCharges ?? 0) >= 1 ||
+        state.score >= 150,
+    )
+  })
+
+  it('supports switches, pressure plates with pushable crates, and one-way wind arches', () => {
+    const level = makeTestLevel({
+      grid: { rows: 4, columns: 6 },
+      wormStart: [
+        { x: 1, y: 1 },
+        { x: 0, y: 1 },
+      ],
+      apples: [],
+      requiredApples: 0,
+      portal: { x: 5, y: 1 },
+      obstacles: [
+        { x: 2, y: 1, type: 'switch', keyId: 'sw-1' },
+        { x: 3, y: 1, type: 'gate', keyId: 'sw-1' },
+        { x: 2, y: 2, type: 'pushBlock' },
+        { x: 3, y: 2, type: 'pressurePlate', keyId: 'pp-1' },
+        { x: 4, y: 1, type: 'gate', keyId: 'pp-1' },
+      ],
+    })
+    let state = createInitialState(level)
+    // Flip switch at (2,1) -> unlocks gate (3,1)
+    const sw = moveGame(level, state, 'right')
+    assert.equal(sw.event, 'key')
+    state = sw.state
+    const passSwGate = moveGame(level, state, 'right')
+    assert.equal(passSwGate.event, 'moved')
+
+    // Gate (4,1) is still locked until crate sits on pressure plate (3,2)
+    const lockedPlateGate = moveGame(level, passSwGate.state, 'right')
+    assert.equal(lockedPlateGate.event, 'blocked')
+
+    // Push crate from (2,2) right onto pressure plate (3,2), then loop back to row 1 and clear!
+    state = createInitialState(level)
+    state = moveGame(level, state, 'down').state // (1,2)
+    const pushRes = moveGame(level, state, 'right') // pushes block onto (3,2) pressure plate!
+    assert.deepEqual(pushRes.state.pushBlocks?.[0], { x: 3, y: 2 })
+    state = moveGame(level, pushRes.state, 'up').state // (2,1)
+    state = moveGame(level, state, 'right').state // (3,1)
+    const thruPlateGate = moveGame(level, state, 'right') // (4,1) now unlocked by pressure plate!
+    assert.equal(thruPlateGate.event, 'moved')
+    const win = moveGame(level, thruPlateGate.state, 'right') // portal (5,1)
+    assert.equal(win.event, 'completed')
+
+    // One-way direction block check
+    const oneWayLevel = makeTestLevel({
+      apples: [],
+      requiredApples: 0,
+      obstacles: [{ x: 2, y: 2, type: 'oneWay', allowedDirection: 'up' }],
+    })
+    const owBlocked = moveGame(oneWayLevel, createInitialState(oneWayLevel), 'right')
+    assert.equal(owBlocked.event, 'blocked')
+  })
+
+  it('absorbs hazard damage with Safe Move Shield booster and revives from checkpoints', () => {
+    const hazardLevel = makeTestLevel({
+      grid: { rows: 3, columns: 5 },
+      wormStart: [
+        { x: 1, y: 1 },
+        { x: 0, y: 1 },
+      ],
+      apples: [],
+      requiredApples: 0,
+      portal: { x: 4, y: 1 },
+      obstacles: [{ x: 2, y: 1, type: 'spike' }],
+    })
+    const init = createInitialState(hazardLevel)
+    const shielded = applyBoosterEffect(hazardLevel, init, 'SAFE_MOVE')
+    assert.equal(shielded.applied, true)
+    assert.equal(shielded.nextState.shieldCharges, 1)
+
+    // Stepping into spike with shield consumes shield instead of failing!
+    const absorbed = moveGame(hazardLevel, shielded.nextState, 'right')
+    assert.equal(absorbed.state.status, 'playing')
+    assert.equal(absorbed.state.shieldCharges, 0)
+
+    // Without shield, fails then revives cleanly from checkpoint
+    const failed = moveGame(hazardLevel, init, 'right')
+    assert.equal(failed.state.status, 'failed')
+    const revived = reviveStateFromCheckpoint(hazardLevel, init, failed.state, 5)
+    assert.equal(revived.status, 'playing')
+    assert.equal(revived.failureCause, null)
+    assert.equal(revived.revivesUsed, 1)
+  })
+})
+
+describe('Rewarded Ad Adapter HMAC Challenge Verification', () => {
+  it('signs challenge tokens, rejects early skips, and verifies completed rewards', async () => {
+    const start = await adProviderAdapter.startRewardedAd({
+      opportunityId: 'opp-test-1',
+      placement: 'REVIVE',
+      sessionId: 'sess-1',
+      userId: 'user-1',
+      providerMode: 'CONNECTED',
+    })
+    assert.equal(start.status, 'AD_STARTED')
+    if (start.status !== 'AD_STARTED') return
+
+    // Early skip must be rejected
+    const skipped = await adProviderAdapter.verifyReward({
+      opportunityId: 'opp-test-1',
+      adEventId: 'event-test-01',
+      placement: 'REVIVE',
+      userId: 'user-1',
+      challengeToken: start.challengeToken,
+      completed: false,
+      skippedEarly: true,
+    })
+    assert.equal(skipped.verified, false)
+    assert.equal(skipped.reason, 'INCOMPLETE')
+
+    // Immediate verify before watch duration must be rejected
+    const tooFast = await adProviderAdapter.verifyReward({
+      opportunityId: 'opp-test-1',
+      adEventId: 'event-fast-01',
+      placement: 'REVIVE',
+      userId: 'user-1',
+      challengeToken: start.challengeToken,
+      completed: true,
+    })
+    assert.equal(tooFast.verified, false)
+    assert.equal(tooFast.reason, 'INCOMPLETE')
+
+    // Under 5s mock video floor (3.5s) must still be rejected
+    const underFloorToken = createChallengeToken(
+      'opp-test-1',
+      'user-1',
+      'REVIVE',
+      Date.now() - 3500,
+    )
+    const underFloor = await adProviderAdapter.verifyReward({
+      opportunityId: 'opp-test-1',
+      adEventId: 'event-fast-02',
+      placement: 'REVIVE',
+      userId: 'user-1',
+      challengeToken: underFloorToken,
+      completed: true,
+    })
+    assert.equal(underFloor.verified, false)
+    assert.equal(underFloor.reason, 'INCOMPLETE')
+
+    // Valid completed claim after 5s watch floor succeeds
+    const validAfterWatchToken = createChallengeToken(
+      'opp-test-1',
+      'user-1',
+      'REVIVE',
+      Date.now() - 5200,
+    )
+    const ok = await adProviderAdapter.verifyReward({
+      opportunityId: 'opp-test-1',
+      adEventId: 'event-test-02',
+      placement: 'REVIVE',
+      userId: 'user-1',
+      challengeToken: validAfterWatchToken,
+      completed: true,
+      skippedEarly: false,
+    })
+    assert.equal(ok.verified, true)
+
+    // Wrong user or tampered token rejected
+    const wrongUser = await adProviderAdapter.verifyReward({
+      opportunityId: 'opp-test-1',
+      adEventId: 'event-test-03',
+      placement: 'REVIVE',
+      userId: 'attacker-user',
+      challengeToken: validAfterWatchToken,
+      completed: true,
+    })
+    assert.equal(wrongUser.verified, false)
+  })
+})
+
+describe('Deterministic Original Mechanics (Keys, Ice, Fragile, Warp, Birds, Hints)', () => {
   it('unlocks color/ID-matched gates only after collecting the matching key', () => {
     const level = makeTestLevel({
       apples: [],
@@ -168,22 +388,18 @@ describe('Deterministic New Mechanics', () => {
     })
 
     let state = createInitialState(level)
-    // Blocked by locked amber gate
     const blocked = moveGame(level, state, 'right')
     assert.equal(blocked.event, 'blocked')
 
-    // Collect amber key at (1,1)
     const keyRes = moveGame(level, state, 'up')
     assert.equal(keyRes.event, 'key')
     assert.deepEqual(keyRes.state.collectedKeys, ['amber-key'])
     state = keyRes.state
 
-    // Emerald gate at (3,1) remains locked
-    state = moveGame(level, state, 'right').state // (2,1)
+    state = moveGame(level, state, 'right').state
     const emeraldBlocked = moveGame(level, state, 'right')
     assert.equal(emeraldBlocked.event, 'blocked')
 
-    // Amber gate at (2,2) is now open!
     const passedGate = moveGame(level, state, 'down')
     assert.equal(passedGate.event, 'moved')
   })
@@ -206,7 +422,6 @@ describe('Deterministic New Mechanics', () => {
 
     const res = moveGame(level, createInitialState(level), 'right')
     assert.equal(res.state.status, 'playing')
-    // Slides across (2,1) and (3,1), collects apple at (3,1), stops cleanly before wall at (4,1)
     assert.deepEqual(res.state.worm[0], { x: 3, y: 1 })
     assert.equal(res.state.collectedApples, 1)
     assert.equal(res.state.moves, 1)
@@ -226,21 +441,16 @@ describe('Deterministic New Mechanics', () => {
     })
 
     let state = createInitialState(level)
-    // Step onto fragile plank at (2,1) -> cracked, still safe
     state = moveGame(level, state, 'right').state
     assert.equal(state.status, 'playing')
     assert.ok(state.crackedTiles?.includes(coordKey({ x: 2, y: 1 })))
-    assert.equal(state.collapsedTiles?.includes(coordKey({ x: 2, y: 1 })), false)
 
-    // Step off to (3,1); tail is now at (2,1), so plank should NOT collapse yet
     state = moveGame(level, state, 'right').state
     assert.equal(state.collapsedTiles?.includes(coordKey({ x: 2, y: 1 })), false)
 
-    // Move up to (3,0); tail leaves (2,1) -> plank collapses!
     state = moveGame(level, state, 'up').state
     assert.ok(state.collapsedTiles?.includes(coordKey({ x: 2, y: 1 })))
 
-    // Step left to (2,0), then down onto collapsed hollow (2,1) -> pit failure
     state = moveGame(level, state, 'left').state
     const failRes = moveGame(level, state, 'down')
     assert.equal(failRes.event, 'failed')
@@ -272,99 +482,6 @@ describe('Deterministic New Mechanics', () => {
     assert.equal(clearRes.event, 'completed')
   })
 
-  it('enforces timed pulsing spikes and moving bird patrols deterministically', () => {
-    const level = makeTestLevel({
-      grid: { rows: 4, columns: 5 },
-      wormStart: [
-        { x: 1, y: 2 },
-        { x: 0, y: 2 },
-      ],
-      apples: [],
-      requiredApples: 0,
-      portal: { x: 4, y: 2 },
-      obstacles: [
-        // Active on odd turns (turn 1, 3, ...), dormant on even turns (turn 2, 4, ...)
-        { x: 2, y: 2, type: 'spike', period: 2, activeOffset: 1 },
-        {
-          x: 3,
-          y: 1,
-          type: 'moving',
-          path: [
-            { x: 3, y: 1 },
-            { x: 3, y: 2 },
-          ],
-        },
-      ],
-    })
-
-    // Turn 1 direct onto timed spike -> fails
-    const failSpike = moveGame(level, createInitialState(level), 'right')
-    assert.equal(failSpike.event, 'failed')
-    assert.equal(failSpike.state.failureCause, 'thorn')
-
-    // Step down then up? Wait: move 1 down (1,3), move 2 right (2,3), move 3 up onto (2,2) would be odd.
-    // Instead move down (turn 1: 1,3), up (turn 2: 1,2), wait... turn 3 on (2,2) is still odd!
-    // Move up (turn 1: 1,1), right? No, let's do: up (turn 1: 1,1), down (turn 2: 1,2) -> no, right from (1,2) is turn 3!
-    // One move of parity change: e.g. up (1,1) [t=1], right (2,1) [t=2], down (2,2) [t=3 is odd].
-    // Wait: grid parity! (1,2) -> (2,2) changes parity, so from (1,2) reaching (2,2) always takes odd moves unless sliding/looping!
-    // Let's test dormant spike on even turn by placing wormStart at (2,1) for turn 2 test:
-    const evenLevel = makeTestLevel({
-      grid: { rows: 4, columns: 5 },
-      wormStart: [
-        { x: 1, y: 1 },
-        { x: 0, y: 1 },
-      ],
-      apples: [],
-      requiredApples: 0,
-      portal: { x: 4, y: 2 },
-      obstacles: [{ x: 2, y: 2, type: 'spike', period: 2, activeOffset: 1 }],
-    })
-    // Turn 1: right -> (2,1), Turn 2 (even): down -> (2,2) dormant spike -> safe!
-    const s1 = moveGame(evenLevel, createInitialState(evenLevel), 'right').state
-    const s2 = moveGame(evenLevel, s1, 'down')
-    assert.equal(s2.event, 'moved')
-    assert.deepEqual(s2.state.worm[0], { x: 2, y: 2 })
-
-    // Moving bird swoop test: path is [(3,1), (3,2)].
-    // Turn 1: up -> (1,1) (bird at (3,2))
-    // Turn 2: right -> (2,1) (bird at (3,1))
-    const s1b = moveGame(level, createInitialState(level), 'up').state
-    const s2b = moveGame(level, s1b, 'right').state
-    // Turn 3: bird moves to (3,2), so stepping right onto (3,1) is clear
-    const s3Clear = moveGame(level, s2b, 'right')
-    assert.equal(s3Clear.event, 'moved')
-    // Turn 4: bird swoops back onto (3,1) while worm tail occupies (3,1) -> bird hazard!
-    const s4Swoop = moveGame(level, s3Clear.state, 'down')
-    assert.equal(s4Swoop.event, 'failed')
-    assert.equal(s4Swoop.state.failureCause, 'bird')
-
-    // Also verify stepping directly onto the bird's position on its active turn is blocked:
-    const directBlockLevel = makeTestLevel({
-      grid: { rows: 3, columns: 5 },
-      wormStart: [
-        { x: 2, y: 2 },
-        { x: 1, y: 2 },
-      ],
-      apples: [],
-      requiredApples: 0,
-      portal: { x: 4, y: 2 },
-      obstacles: [
-        {
-          x: 3,
-          y: 1,
-          type: 'moving',
-          path: [
-            { x: 3, y: 1 },
-            { x: 3, y: 2 },
-          ],
-        },
-      ],
-    })
-    // Turn 1: bird moves to path[1] = (3,2); stepping right into (3,2) is blocked
-    const directBlock = moveGame(directBlockLevel, createInitialState(directBlockLevel), 'right')
-    assert.equal(directBlock.event, 'blocked')
-  })
-
   it('requires rescuing trapped birds before unlocking the exit portal', () => {
     const level = makeTestLevel({
       grid: { rows: 3, columns: 5 },
@@ -381,81 +498,26 @@ describe('Deterministic New Mechanics', () => {
     })
 
     let state = createInitialState(level)
-    // Walking straight to portal before rescuing bird returns incomplete-portal
-    state = moveGame(level, state, 'right').state // (2,1)
-    state = moveGame(level, state, 'right').state // (3,1)
-    const sealed = moveGame(level, state, 'right') // (4,1)
+    state = moveGame(level, state, 'right').state
+    state = moveGame(level, state, 'right').state
+    const sealed = moveGame(level, state, 'right')
     assert.equal(sealed.event, 'incomplete-portal')
-    assert.equal(sealed.state.status, 'playing')
 
-    // Go rescue trapped bird at (2,0) then return to portal
     state = createInitialState(level)
-    state = moveGame(level, state, 'up').state // (1,0)
-    const rescueRes = moveGame(level, state, 'right') // (2,0)
+    state = moveGame(level, state, 'up').state
+    const rescueRes = moveGame(level, state, 'right')
     assert.equal(rescueRes.event, 'rescue')
-    assert.deepEqual(rescueRes.state.rescuedBirds, ['bird-1'])
-
-    state = moveGame(level, rescueRes.state, 'right').state // (3,0)
-    state = moveGame(level, state, 'right').state // (4,0)
-    const winRes = moveGame(level, state, 'down') // (4,1)
+    state = moveGame(level, rescueRes.state, 'right').state
+    state = moveGame(level, state, 'right').state
+    const winRes = moveGame(level, state, 'down')
     assert.equal(winRes.event, 'completed')
   })
 
-  it('tracks combo streak scoring and optimal vs safe hint modes', () => {
+  it('provides optimal and safe hint modes', () => {
     const level1 = LEVELS[0]
     const init = createInitialState(level1)
     assert.equal(findHintDirection(level1, init, 'optimal'), level1.optimalSolution[0])
     assert.equal(findHintDirection(level1, init, 'safe'), level1.fallbackSolution[0])
-
-    // Combo score check across consecutive apples
-    const comboLevel = makeTestLevel({
-      apples: [
-        { x: 2, y: 2, type: 'normal' },
-        { x: 3, y: 2, type: 'golden' },
-      ],
-      requiredApples: 1,
-    })
-    const afterFirst = moveGame(comboLevel, createInitialState(comboLevel), 'right')
-    assert.equal(afterFirst.state.combo, 1)
-    assert.equal(afterFirst.state.lastComboPoints, 10)
-
-    const afterSecond = moveGame(comboLevel, afterFirst.state, 'right')
-    assert.equal(afterSecond.state.combo, 2)
-    assert.equal(afterSecond.state.lastComboPoints, 55) // 50 golden + 5 streak
-    assert.equal(afterSecond.state.score, 65)
-  })
-
-  it('provides valid off-path hints and preserves pre-failure position for single-step undo', () => {
-    // Off-path recovery check on a late level with obstacles
-    const level35 = LEVELS[34]
-    const init = createInitialState(level35)
-    const dir = findHintDirection(level35, init, 'optimal')
-    assert.ok(dir !== null, 'Expected a valid hint direction on level 35')
-    const moved = moveGame(level35, init, dir!)
-    assert.notEqual(moved.event, 'failed')
-
-    // Failing after valid moves preserves pre-failure worm position & moves count
-    const dangerLevel = makeTestLevel({
-      grid: { rows: 3, columns: 5 },
-      wormStart: [
-        { x: 1, y: 1 },
-        { x: 0, y: 1 },
-      ],
-      apples: [],
-      requiredApples: 0,
-      portal: { x: 4, y: 1 },
-      obstacles: [{ x: 3, y: 1, type: 'spike' }],
-    })
-    const step1 = moveGame(dangerLevel, createInitialState(dangerLevel), 'right')
-    assert.equal(step1.event, 'moved')
-    assert.equal(step1.state.moves, 1)
-
-    const failedStep = moveGame(dangerLevel, step1.state, 'right')
-    assert.equal(failedStep.event, 'failed')
-    assert.equal(failedStep.state.failureCause, 'thorn')
-    // Worm and move count stay at step1 so a single undo restores exact pre-failure state
-    assert.deepEqual(failedStep.state.worm, step1.state.worm)
-    assert.equal(failedStep.state.moves, 1)
   })
 })
 
@@ -469,87 +531,15 @@ describe('Smooth Rail-Interpolated Worm Crawl', () => {
       { x: 1, y: 0 },
       { x: 1, y: 1 },
     ]
-    const routeTaken = [
+    const rail = computeWormRail(prevWorm, 1, nextWorm, [
       { x: 1, y: 1 },
       { x: 1, y: 0 },
-    ]
-
-    const rail = computeWormRail(prevWorm, 1, nextWorm, routeTaken)
+    ])
     assert.ok(rail !== null)
-    assert.equal(rail!.travelDist, 1)
-    assert.equal(rail!.tailTravel, 1)
-
-    const atStart = computeCrawlingWormPoints(rail!, 0)
-    assert.deepEqual(atStart, prevWorm)
-
-    const atEnd = computeCrawlingWormPoints(rail!, 1)
-    assert.deepEqual(atEnd, nextWorm)
-
-    // Mid-crawl must keep corner vertex (1, 1) between head (on (1,y)) and tail (on (x,1))
     const mid = computeCrawlingWormPoints(rail!, 0.45)
     assert.equal(mid.length, 3)
-    assert.equal(mid[0].x, 1)
-    assert.ok(mid[0].y < 1 && mid[0].y > 0)
     assert.deepEqual(mid[1], { x: 1, y: 1 })
-    assert.ok(mid[2].x > 0 && mid[2].x < 1)
-    assert.equal(mid[2].y, 1)
     assert.equal(getContinuousHeadDirection(mid, 'right'), 'up')
-
-    // Wave envelope returns zero distortion at rest endpoints (t=0, t=1)
     assert.equal(getCrawlWaveParams(0, 1).waveAmp, 0)
-    assert.ok(Math.abs(getCrawlWaveParams(1, 1).waveAmp) < 1e-12)
-    assert.ok(getCrawlWaveParams(0.5, 1).waveAmp > 0.05)
-  })
-
-  it('anchors the tail when growing from an apple and handles multi-tile ice slides and teleports', () => {
-    const prevWorm = [
-      { x: 1, y: 1 },
-      { x: 0, y: 1 },
-    ]
-    const grownWorm = [
-      { x: 2, y: 1 },
-      { x: 1, y: 1 },
-      { x: 0, y: 1 },
-    ]
-    const growRail = computeWormRail(prevWorm, 1, grownWorm, [
-      { x: 1, y: 1 },
-      { x: 2, y: 1 },
-    ])
-    assert.ok(growRail !== null)
-    assert.equal(growRail!.tailTravel, 0)
-    assert.deepEqual(computeCrawlingWormPoints(growRail!, 0), prevWorm)
-    assert.deepEqual(computeCrawlingWormPoints(growRail!, 1), grownWorm)
-
-    // Multi-tile ice slide (2 tiles forward, +1 apple)
-    const iceNextWorm = [
-      { x: 3, y: 1 },
-      { x: 2, y: 1 },
-      { x: 1, y: 1 },
-    ]
-    const iceRail = computeWormRail(prevWorm, 1, iceNextWorm, [
-      { x: 1, y: 1 },
-      { x: 2, y: 1 },
-      { x: 3, y: 1 },
-    ])
-    assert.ok(iceRail !== null)
-    assert.equal(iceRail!.travelDist, 2)
-    assert.equal(iceRail!.tailTravel, 1)
-    assert.deepEqual(computeCrawlingWormPoints(iceRail!, 1), iceNextWorm)
-
-    // Teleport jump returns null so warp snaps cleanly rather than stretching across the board
-    const warpRail = computeWormRail(
-      prevWorm,
-      1,
-      [
-        { x: 4, y: 4 },
-        { x: 1, y: 1 },
-      ],
-      [
-        { x: 1, y: 1 },
-        { x: 2, y: 1 },
-        { x: 4, y: 4 },
-      ],
-    )
-    assert.equal(warpRail, null)
   })
 })

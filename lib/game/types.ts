@@ -4,7 +4,7 @@ export type Coordinate = { x: number; y: number }
 
 export type Difficulty = 'BEGINNER' | 'EASY' | 'MEDIUM' | 'HARD' | 'EXPERT'
 
-export type AppleType = 'normal' | 'golden'
+export type AppleType = 'normal' | 'golden' | 'time' | 'mystery' | 'mega'
 
 export type ObjectiveType =
   | 'CLASSIC'
@@ -12,6 +12,7 @@ export type ObjectiveType =
   | 'LENGTH'
   | 'LIMITED_MOVES'
   | 'BIRD_RESCUE'
+  | 'TIMED'
 
 export type ObstacleType =
   | 'wall'
@@ -24,8 +25,23 @@ export type ObstacleType =
   | 'ice'
   | 'fragile'
   | 'trappedBird'
+  | 'switch'
+  | 'pressurePlate'
+  | 'oneWay'
+  | 'pushBlock'
+  | 'platform'
 
 export type KeyColor = 'amber' | 'emerald' | 'cobalt'
+
+export type WormSkinId = 'emerald' | 'golden' | 'cobalt' | 'berry' | 'frost'
+
+export type BoosterType = 'SAFE_MOVE' | 'EXTRA_MOVE' | 'REMOVE_OBSTACLE'
+
+export type BoosterInventory = {
+  safeMove: number
+  extraMove: number
+  removeObstacle: number
+}
 
 export type GameApple = Coordinate & {
   type: AppleType
@@ -33,9 +49,9 @@ export type GameApple = Coordinate & {
 
 export type GameObstacle = Coordinate & {
   type: ObstacleType
-  /** Patrol coordinates for 'moving' bird hazards (deterministic by move turn). */
+  /** Patrol coordinates for 'moving' bird hazards or 'platform' tiles (deterministic by move turn). */
   path?: Coordinate[]
-  /** Matching key identifier for 'key' and keyed 'gate' tiles. */
+  /** Matching key/switch identifier for 'key', 'switch', 'pressurePlate', and keyed 'gate' tiles. */
   keyId?: string
   /** Key color badge for visual matching. */
   color?: KeyColor
@@ -47,6 +63,8 @@ export type GameObstacle = Coordinate & {
   activeOffset?: number
   /** Unique identifier for 'trappedBird' tiles. */
   birdId?: string
+  /** Allowed entry/exit travel direction for 'oneWay' gates. */
+  allowedDirection?: Direction
 }
 
 export type StarThresholds = {
@@ -76,6 +94,8 @@ export type GameLevel = {
   requiredBirds: number
   targetLength: number
   moveLimit: number
+  /** Optional time limit in seconds for timed challenges/levels. */
+  timeLimitSeconds?: number
   /** Kept aligned with optimalMoves for UI/API compatibility. */
   parMoves: number
   /** 3-star optimal solution moves. */
@@ -100,6 +120,7 @@ export type GameStatus = 'ready' | 'playing' | 'failed' | 'completed'
 export type FailureCause =
   | 'edge'
   | 'moves'
+  | 'time'
   | 'thorn'
   | 'pit'
   | 'tail'
@@ -118,6 +139,14 @@ export type MoveEvent =
   | 'incomplete-portal'
   | 'completed'
 
+export type ScoreBreakdown = {
+  applePoints: number
+  completionBase: number
+  perfectBonus: number
+  lowMovesBonus: number
+  noReviveBonus: number
+}
+
 export type GameState = {
   worm: Coordinate[]
   remainingApples: GameApple[]
@@ -132,11 +161,22 @@ export type GameState = {
   crackedTiles?: string[]
   collapsedTiles?: string[]
   rescuedBirds?: string[]
+  pushBlocks?: Coordinate[]
+  removedObstacles?: string[]
   combo?: number
   lastComboPoints?: number
   usedUndo?: boolean
+  invalidAttempts?: number
+  restartsCount?: number
+  revivesUsed?: number
+  hintsUsed?: number
+  boostersUsed?: number
+  extraMovesGranted?: number
+  shieldCharges?: number
+  bonusTimeSeconds?: number
   routeTaken?: Coordinate[]
   lastEventDetail?: string
+  scoreBreakdown?: ScoreBreakdown
 }
 
 export type PlayerSettings = {
@@ -146,3 +186,4 @@ export type PlayerSettings = {
   safeHint?: boolean
   hapticsEnabled?: boolean
 }
+

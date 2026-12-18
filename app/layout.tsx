@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next'
 import { JetBrains_Mono, Outfit, Plus_Jakarta_Sans } from 'next/font/google'
+import { OfflineIndicator, PwaRegistrar } from '@/components/pwa/pwa-manager'
 import { GAME_NAME } from '@/src/config/gameConfig'
 import './globals.css'
 
@@ -64,6 +65,8 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       className={`${outfit.variable} ${plusJakarta.variable} ${jetbrainsMono.variable}`}
     >
       <body className="antialiased">
+        <PwaRegistrar />
+        <OfflineIndicator />
         {children}
       </body>
     </html>

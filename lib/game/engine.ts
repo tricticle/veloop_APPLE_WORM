@@ -1,4 +1,6 @@
 import type {
+  AppleType,
+  BoosterType,
   Coordinate,
   Direction,
   FailureCause,
@@ -6,10 +8,13 @@ import type {
   GameObstacle,
   GameState,
   MoveEvent,
+  ScoreBreakdown,
 } from './types'
 
 export type {
   AppleType,
+  BoosterInventory,
+  BoosterType,
   Coordinate,
   Difficulty,
   Direction,
@@ -24,7 +29,9 @@ export type {
   ObjectiveType,
   ObstacleType,
   PlayerSettings,
+  ScoreBreakdown,
   StarThresholds,
+  WormSkinId,
 } from './types'
 
 export type MoveResult = { state: GameState; event: MoveEvent }
@@ -47,9 +54,10 @@ export function countNormalCollected(
   level: Pick<GameLevel, 'apples'>,
   state: Pick<GameState, 'remainingApples'>,
 ): number {
-  const totalNormal = level.apples.filter((apple) => apple.type === 'normal').length
-  const remainingNormal = state.remainingApples.filter((apple) => apple.type === 'normal').length
-  return Math.max(0, totalNormal - remainingNormal)
+  const isGoalApple = (type: AppleType) => type !== 'golden'
+  const totalGoal = level.apples.filter((apple) => isGoalApple(apple.type)).length
+  const remainingGoal = state.remainingApples.filter((apple) => isGoalApple(apple.type)).length
+  return Math.max(0, totalGoal - remainingGoal)
 }
 
 export function countGoldenCollected(
@@ -69,6 +77,22 @@ export function isTimedSpikeActive(obstacle: GameObstacle, turn: number): boolea
   return true
 }
 
+export function isPressurePlateHeld(
+  level: GameLevel,
+  state: Pick<GameState, 'worm' | 'pushBlocks'>,
+  plateId: string,
+): boolean {
+  const plates = level.obstacles.filter(
+    (item) => item.type === 'pressurePlate' && (item.keyId ?? 'plate') === plateId,
+  )
+  const blocks = state.pushBlocks ?? []
+  return plates.some(
+    (plate) =>
+      state.worm.some((seg) => samePosition(seg, plate)) ||
+      blocks.some((blk) => samePosition(blk, plate)),
+  )
+}
+
 export function isGateUnlocked(
   level: GameLevel,
   stateOrCollectedApples: GameState | number,
@@ -79,7 +103,10 @@ export function isGateUnlocked(
     return stateOrCollectedApples >= level.requiredApples
   }
   if (gate?.keyId) {
-    return (stateOrCollectedApples.collectedKeys ?? []).includes(gate.keyId)
+    if ((stateOrCollectedApples.collectedKeys ?? []).includes(gate.keyId)) {
+      return true
+    }
+    return isPressurePlateHeld(level, stateOrCollectedApples, gate.keyId)
   }
   return countNormalCollected(level, stateOrCollectedApples) >= level.requiredApples
 }
@@ -95,7 +122,7 @@ export function isPortalReady(level: GameLevel, state: GameState): boolean {
 }
 
 export function getObstaclePositionAtTurn(obstacle: GameObstacle, turn: number): Coordinate {
-  if (obstacle.type === 'moving' && obstacle.path?.length) {
+  if ((obstacle.type === 'moving' || obstacle.type === 'platform') && obstacle.path?.length) {
     return obstacle.path[turn % obstacle.path.length]
   }
   return obstacle
@@ -170,6 +197,10 @@ function failGame(state: GameState, failureCause: FailureCause, feedback: string
 }
 
 export function createInitialState(level: GameLevel): GameState {
+  const pushBlocks = level.obstacles
+    .filter((item) => item.type === 'pushBlock')
+    .map((item) => ({ x: item.x, y: item.y }))
+
   return {
     worm: level.wormStart.map((point) => ({ ...point })),
     remainingApples: level.apples.map((apple) => ({ ...apple })),
@@ -184,16 +215,37 @@ export function createInitialState(level: GameLevel): GameState {
     crackedTiles: [],
     collapsedTiles: [],
     rescuedBirds: [],
+    pushBlocks,
+    removedObstacles: [],
     combo: 0,
     lastComboPoints: 0,
     usedUndo: false,
+    invalidAttempts: 0,
+    restartsCount: 0,
+    revivesUsed: 0,
+    hintsUsed: 0,
+    boostersUsed: 0,
+    extraMovesGranted: 0,
+    shieldCharges: 0,
+    bonusTimeSeconds: 0,
     routeTaken: level.wormStart.length ? [{ ...level.wormStart[0] }] : [],
     lastEventDetail: '',
   }
 }
 
-function findObstacleAt(level: GameLevel, pos: Coordinate, turn: number): GameObstacle | undefined {
-  return level.obstacles.find((item) => samePosition(getObstaclePositionAtTurn(item, turn), pos))
+function findObstacleAt(
+  level: GameLevel,
+  pos: Coordinate,
+  turn: number,
+  removedObstacles: string[] = [],
+): GameObstacle | undefined {
+  const removed = new Set(removedObstacles)
+  return level.obstacles.find(
+    (item) =>
+      item.type !== 'pushBlock' &&
+      !removed.has(coordKey(item)) &&
+      samePosition(getObstaclePositionAtTurn(item, turn), pos),
+  )
 }
 
 export function moveGame(level: GameLevel, rawState: GameState, direction: Direction): MoveResult {
@@ -204,16 +256,30 @@ export function moveGame(level: GameLevel, rawState: GameState, direction: Direc
     crackedTiles: rawState.crackedTiles ?? [],
     collapsedTiles: rawState.collapsedTiles ?? [],
     rescuedBirds: rawState.rescuedBirds ?? [],
+    pushBlocks:
+      rawState.pushBlocks ??
+      level.obstacles
+        .filter((item) => item.type === 'pushBlock')
+        .map((item) => ({ x: item.x, y: item.y })),
+    removedObstacles: rawState.removedObstacles ?? [],
     combo: rawState.combo ?? 0,
     usedUndo: rawState.usedUndo ?? false,
+    invalidAttempts: rawState.invalidAttempts ?? 0,
+    revivesUsed: rawState.revivesUsed ?? 0,
+    hintsUsed: rawState.hintsUsed ?? 0,
+    boostersUsed: rawState.boostersUsed ?? 0,
+    extraMovesGranted: rawState.extraMovesGranted ?? 0,
+    shieldCharges: rawState.shieldCharges ?? 0,
+    bonusTimeSeconds: rawState.bonusTimeSeconds ?? 0,
     routeTaken: rawState.routeTaken ?? (rawState.worm[0] ? [{ ...rawState.worm[0] }] : []),
   }
 
   if (state.status === 'failed' || state.status === 'completed') {
     return { state, event: 'blocked' }
   }
-  if (state.moves >= level.moveLimit) {
-    return failGame(state, 'moves', 'No moves left. Undo a step or restart the level.')
+  const effectiveMoveLimit = level.moveLimit + (state.extraMovesGranted ?? 0)
+  if (state.moves >= effectiveMoveLimit) {
+    return failGame(state, 'moves', 'No moves left. Undo a step, watch an ad for +5 moves, or restart.')
   }
 
   const delta = DIRECTION_DELTAS[direction]
@@ -226,6 +292,8 @@ export function moveGame(level: GameLevel, rawState: GameState, direction: Direc
   const crackedTiles = [...(state.crackedTiles ?? [])]
   const collapsedTiles = [...(state.collapsedTiles ?? [])]
   const rescuedBirds = [...(state.rescuedBirds ?? [])]
+  const pushBlocks = (state.pushBlocks ?? []).map((p) => ({ ...p }))
+  const removedObstacles = [...(state.removedObstacles ?? [])]
   const routeTaken = [...(state.routeTaken ?? [])]
 
   let collectedApples = state.collectedApples
@@ -233,14 +301,20 @@ export function moveGame(level: GameLevel, rawState: GameState, direction: Direc
   let score = state.score
   let combo = state.combo ?? 0
   let lastComboPoints = 0
+  let shieldCharges = state.shieldCharges ?? 0
+  let bonusTimeSeconds = state.bonusTimeSeconds ?? 0
+  let extraMovesGranted = state.extraMovesGranted ?? 0
 
   let ateAppleThisTurn = false
   let pickedKeyThisTurn = false
   let rescuedBirdThisTurn = false
   let teleportedThisTurn = false
   let slidOnIceThisTurn = false
-  let lastAppleType: 'normal' | 'golden' | null = null
+  let shieldSavedThisTurn = false
+  let pushedBlockThisTurn = false
+  let lastAppleType: AppleType | null = null
   let gateUnlockedFeedback = ''
+  let mysteryDetail = ''
 
   const resolveSingleStep = (
     targetHead: Coordinate,
@@ -261,19 +335,74 @@ export function moveGame(level: GameLevel, rawState: GameState, direction: Direc
         return {
           outcome: 'fail',
           cause: 'edge',
-          feedback: 'The snake slipped off the edge of the board.',
+          feedback: 'The worm slipped off the edge of the board.',
         }
       }
       return { outcome: 'stop-slide' }
     }
 
-    const obstacle = findObstacleAt(level, targetHead, nextTurn)
+    // Handle pushable timber crate before obstacle collisions
+    const blockIdx = pushBlocks.findIndex((blk) => samePosition(blk, targetHead))
+    if (blockIdx >= 0) {
+      const pushDest = { x: targetHead.x + delta.x, y: targetHead.y + delta.y }
+      const pushOut =
+        pushDest.x < 0 ||
+        pushDest.x >= level.grid.columns ||
+        pushDest.y < 0 ||
+        pushDest.y >= level.grid.rows
+      const destObs = pushOut ? undefined : findObstacleAt(level, pushDest, nextTurn, removedObstacles)
+      const destHasBlock = pushBlocks.some((b, idx) => idx !== blockIdx && samePosition(b, pushDest))
+      const destHasWorm = worm.some((seg) => samePosition(seg, pushDest))
+      const destHasApple = remainingApples.some((a) => samePosition(a, pushDest))
+      const destBlocked =
+        pushOut ||
+        destHasBlock ||
+        destHasWorm ||
+        destHasApple ||
+        destObs?.type === 'wall' ||
+        destObs?.type === 'gate' ||
+        destObs?.type === 'moving' ||
+        samePosition(level.portal, pushDest)
+
+      if (destBlocked) {
+        if (!isInitialStep) return { outcome: 'stop-slide' }
+        return {
+          outcome: 'blocked',
+          feedback: 'The timber crate cannot slide any further in that direction.',
+        }
+      }
+      if (destObs?.type === 'pit') {
+        // Pushing crate into a hollow fills it and consumes crate
+        pushBlocks.splice(blockIdx, 1)
+        removedObstacles.push(coordKey(destObs))
+      } else {
+        pushBlocks[blockIdx] = pushDest
+      }
+      pushedBlockThisTurn = true
+    }
+
+    const obstacle = findObstacleAt(level, targetHead, nextTurn, removedObstacles)
+
+    if (
+      obstacle?.type === 'oneWay' &&
+      obstacle.allowedDirection &&
+      obstacle.allowedDirection !== direction
+    ) {
+      if (!isInitialStep) return { outcome: 'stop-slide' }
+      return {
+        outcome: 'blocked',
+        feedback: `One-way wind arch only allows moving ${obstacle.allowedDirection}.`,
+      }
+    }
+
     const gateLocked =
       obstacle?.type === 'gate' &&
       !isGateUnlocked(
         level,
         {
           ...state,
+          worm,
+          pushBlocks,
           remainingApples,
           collectedKeys,
           collectedApples,
@@ -289,7 +418,7 @@ export function moveGame(level: GameLevel, rawState: GameState, direction: Direc
       if (obstacle?.type === 'gate') {
         if (obstacle.keyId) {
           const colorName = obstacle.color ?? 'brass'
-          feedback = `This ${colorName} gate needs its matching key to open.`
+          feedback = `This ${colorName} gate needs its matching key or pressure plate.`
         } else {
           const normalDone = countNormalCollected(level, { remainingApples })
           const remaining = Math.max(1, level.requiredApples - normalDone)
@@ -303,39 +432,60 @@ export function moveGame(level: GameLevel, rawState: GameState, direction: Direc
 
     const targetKey = coordKey(targetHead)
     if (collapsedTiles.includes(targetKey)) {
-      return {
-        outcome: 'fail',
-        cause: 'pit',
-        feedback: 'The cracked plank already collapsed into a hollow!',
+      if (shieldCharges > 0) {
+        shieldCharges -= 1
+        shieldSavedThisTurn = true
+      } else {
+        return {
+          outcome: 'fail',
+          cause: 'pit',
+          feedback: 'The cracked plank already collapsed into a hollow!',
+        }
       }
     }
 
     if (obstacle?.type === 'pit') {
-      return {
-        outcome: 'fail',
-        cause: 'pit',
-        feedback: 'The snake fell into a burrow hollow.',
+      if (shieldCharges > 0) {
+        shieldCharges -= 1
+        shieldSavedThisTurn = true
+      } else {
+        return {
+          outcome: 'fail',
+          cause: 'pit',
+          feedback: 'The worm fell into a burrow hollow.',
+        }
       }
     }
 
     if (obstacle?.type === 'spike' && isTimedSpikeActive(obstacle, nextTurn)) {
-      return {
-        outcome: 'fail',
-        cause: 'thorn',
-        feedback: 'A bramble patch ended this run.',
+      if (shieldCharges > 0) {
+        shieldCharges -= 1
+        shieldSavedThisTurn = true
+      } else {
+        return {
+          outcome: 'fail',
+          cause: 'thorn',
+          feedback: 'A bramble patch ended this run.',
+        }
       }
     }
 
     if (beetle && samePosition(beetle, targetHead)) {
-      return {
-        outcome: 'fail',
-        cause: 'beetle',
-        feedback: 'A hungry jungle beetle nipped the snake.',
+      if (shieldCharges > 0) {
+        shieldCharges -= 1
+        shieldSavedThisTurn = true
+      } else {
+        return {
+          outcome: 'fail',
+          cause: 'beetle',
+          feedback: 'A hungry jungle beetle nipped the worm.',
+        }
       }
     }
 
     const apple = remainingApples.find((item) => samePosition(item, targetHead))
-    const growing = Boolean(apple)
+    const growAmount = apple ? (apple.type === 'mega' ? 2 : 1) : 0
+    const growing = growAmount > 0
     const occupiedBody = growing ? worm : worm.slice(0, -1)
 
     if (occupiedBody.some((segment) => samePosition(segment, targetHead))) {
@@ -346,8 +496,12 @@ export function moveGame(level: GameLevel, rawState: GameState, direction: Direc
       }
     }
 
-    // Advance worm head
-    worm = [targetHead, ...worm.slice(0, growing ? worm.length : -1)]
+    // Advance worm head (Mega apple expands +2 segments cleanly)
+    const nextWorm = [targetHead, ...worm.slice(0, growing ? worm.length : -1)]
+    if (growAmount > 1 && worm.length > 0) {
+      nextWorm.push({ ...worm[worm.length - 1] })
+    }
+    worm = nextWorm
     routeTaken.push({ ...targetHead })
 
     if (apple) {
@@ -362,7 +516,27 @@ export function moveGame(level: GameLevel, rawState: GameState, direction: Direc
         collectedGoldenApples += 1
       }
       combo += 1
-      const basePoints = apple.type === 'golden' ? 50 : 10
+      let basePoints = 10
+      if (apple.type === 'golden') basePoints = 50
+      else if (apple.type === 'mega') basePoints = 40
+      else if (apple.type === 'time') {
+        basePoints = 25
+        bonusTimeSeconds += 12
+        extraMovesGranted += 2
+      } else if (apple.type === 'mystery') {
+        basePoints = 35
+        const roll = (nextTurn + apple.x + apple.y) % 3
+        if (roll === 0) {
+          extraMovesGranted += 3
+          mysteryDetail = 'Mystery Crate: +3 Moves!'
+        } else if (roll === 1) {
+          shieldCharges += 1
+          mysteryDetail = 'Mystery Shield Activated!'
+        } else {
+          basePoints += 65
+          mysteryDetail = 'Mystery Jackpot: +65 Pts!'
+        }
+      }
       const streakBonus = combo > 1 ? (combo - 1) * 5 : 0
       const gained = basePoints + streakBonus
       score += gained
@@ -377,11 +551,14 @@ export function moveGame(level: GameLevel, rawState: GameState, direction: Direc
       }
     }
 
-    if (obstacle?.type === 'key' && obstacle.keyId && !collectedKeys.includes(obstacle.keyId)) {
+    if ((obstacle?.type === 'key' || obstacle?.type === 'switch') && obstacle.keyId && !collectedKeys.includes(obstacle.keyId)) {
       collectedKeys.push(obstacle.keyId)
       pickedKeyThisTurn = true
       score += 15
-      gateUnlockedFeedback = `Picked up the ${obstacle.color ?? 'brass'} key — gate unlocked!`
+      gateUnlockedFeedback =
+        obstacle.type === 'switch'
+          ? `Lever pulled — ${obstacle.color ?? 'amber'} gate opened!`
+          : `Picked up the ${obstacle.color ?? 'brass'} key — gate unlocked!`
     }
 
     if (obstacle?.type === 'trappedBird' && obstacle.birdId && !rescuedBirds.includes(obstacle.birdId)) {
@@ -415,10 +592,13 @@ export function moveGame(level: GameLevel, rawState: GameState, direction: Direc
       worm = [dest, ...worm.slice(1)]
       routeTaken.push({ ...dest })
       teleportedThisTurn = true
-      return { outcome: 'ok', landedObstacle: findObstacleAt(level, dest, nextTurn), stopSliding: true }
+      return {
+        outcome: 'ok',
+        landedObstacle: findObstacleAt(level, dest, nextTurn, removedObstacles),
+        stopSliding: true,
+      }
     }
 
-    // Stop sliding if we reached a ready portal
     const normalDoneNow = countNormalCollected(level, { remainingApples })
     const portalReadyNow =
       normalDoneNow >= level.requiredApples &&
@@ -443,6 +623,7 @@ export function moveGame(level: GameLevel, rawState: GameState, direction: Direc
     return {
       state: {
         ...state,
+        invalidAttempts: (state.invalidAttempts ?? 0) + 1,
         feedback: firstStep.feedback,
       },
       event: 'blocked',
@@ -452,7 +633,6 @@ export function moveGame(level: GameLevel, rawState: GameState, direction: Direc
     return failGame(state, firstStep.cause, firstStep.feedback)
   }
 
-  // Deterministic ice slide loop
   let shouldContinueSliding =
     firstStep.outcome === 'ok' &&
     !firstStep.stopSliding &&
@@ -478,28 +658,24 @@ export function moveGame(level: GameLevel, rawState: GameState, direction: Direc
     }
   }
 
-  if (!ateAppleThisTurn) {
-    // Keep streak alive if no apple was missed on an apple tile, or reset only on failed/undo;
-    // actually decaying combo to 0 after 4 non-apple moves rewards fast apple chains!
-    // Check last 4 moves in routeTaken? Simpler & deterministic: only decay if > 0 and moves without apple >= 4?
-    // Keeping combo increment per apple in clean streak and resetting on blocked/undo is even clearer!
-  }
-
-  // Collapse any previously cracked fragile tile that the worm has completely vacated
   for (const tileKey of crackedTiles) {
     if (!collapsedTiles.includes(tileKey) && !worm.some((seg) => coordKey(seg) === tileKey)) {
       collapsedTiles.push(tileKey)
     }
   }
 
-  // Check if any moving bird swooped onto the worm's body at nextTurn
   const movingBlockHit = level.obstacles.some((item) => {
     if (item.type !== 'moving' || !item.path?.length) return false
     const position = getObstaclePositionAtTurn(item, nextTurn)
     return worm.some((segment) => samePosition(segment, position))
   })
   if (movingBlockHit) {
-    return failGame(state, 'bird', 'A forest bird swooped across your trail.')
+    if (shieldCharges > 0) {
+      shieldCharges -= 1
+      shieldSavedThisTurn = true
+    } else {
+      return failGame(state, 'bird', 'A forest bird swooped across your trail.')
+    }
   }
 
   const headNow = worm[0]
@@ -511,38 +687,67 @@ export function moveGame(level: GameLevel, rawState: GameState, direction: Direc
     worm.length >= level.targetLength
 
   if (reachedPortal && objectiveComplete) {
+    const provisionalState: GameState = {
+      ...state,
+      worm,
+      remainingApples,
+      collectedApples,
+      collectedGoldenApples,
+      moves: nextTurn,
+      score,
+      status: 'completed',
+      failureCause: null,
+      collectedKeys,
+      crackedTiles,
+      collapsedTiles,
+      rescuedBirds,
+      pushBlocks,
+      removedObstacles,
+      combo,
+      lastComboPoints,
+      usedUndo: state.usedUndo ?? false,
+      shieldCharges,
+      bonusTimeSeconds,
+      extraMovesGranted,
+      routeTaken,
+    }
+    const stars = calculateStars(level, provisionalState)
+    const completionBase = 100
+    const perfectBonus = stars === 3 && !(state.usedUndo ?? false) ? 250 : 0
+    const lowMovesBonus = Math.max(0, (level.starThresholds.twoStars.maxMoves - nextTurn) * 15)
+    const noReviveBonus = (state.revivesUsed ?? 0) === 0 ? 50 : 0
+    const scoreBreakdown: ScoreBreakdown = {
+      applePoints: score,
+      completionBase,
+      perfectBonus,
+      lowMovesBonus,
+      noReviveBonus,
+    }
+    const totalScore = score + completionBase + perfectBonus + lowMovesBonus + noReviveBonus
+
     return {
       state: {
-        worm,
-        remainingApples,
-        collectedApples,
-        collectedGoldenApples,
-        moves: nextTurn,
-        score: score + 100,
-        status: 'completed',
-        failureCause: null,
+        ...provisionalState,
+        score: totalScore,
+        scoreBreakdown,
         feedback: 'Portal reached. Level complete!',
-        collectedKeys,
-        crackedTiles,
-        collapsedTiles,
-        rescuedBirds,
-        combo,
-        lastComboPoints,
-        usedUndo: state.usedUndo ?? false,
-        routeTaken,
-        lastEventDetail: lastComboPoints > 0 ? `+${lastComboPoints}` : '',
+        lastEventDetail: lastComboPoints > 0 ? `+${lastComboPoints}` : `+${completionBase}`,
       },
       event: 'completed',
     }
   }
 
   let feedback = ''
-  if (reachedPortal) {
+  if (shieldSavedThisTurn) {
+    feedback = 'Safe Move shield absorbed a hazard!'
+  } else if (reachedPortal) {
     const missingParts: string[] = []
     const remApples = Math.max(0, level.requiredApples - normalCollected)
     const remBirds = Math.max(0, level.requiredBirds - rescuedBirds.length)
+    const remLen = Math.max(0, level.targetLength - worm.length)
     if (remApples > 0) missingParts.push(`${remApples} more ${remApples === 1 ? 'apple' : 'apples'}`)
     if (remBirds > 0) missingParts.push(`${remBirds} trapped ${remBirds === 1 ? 'bird' : 'birds'}`)
+    if (remLen > 0 && remApples === 0) missingParts.push(`${remLen} more growth`)
     feedback = `Collect ${missingParts.join(' and ')} to open the portal.`
   } else if (ateAppleThisTurn) {
     const streakText = combo > 1 ? ` (${combo}x streak!)` : ''
@@ -550,6 +755,12 @@ export function moveGame(level: GameLevel, rawState: GameState, direction: Direc
       feedback = `${lastAppleType === 'golden' ? 'Golden apple!' : 'Apple eaten!'}${streakText} ${gateUnlockedFeedback}`
     } else if (lastAppleType === 'golden') {
       feedback = `Golden apple collected! +${lastComboPoints} pts${streakText}`
+    } else if (lastAppleType === 'time') {
+      feedback = `Chrono apple! +12s & +2 moves (+${lastComboPoints} pts)`
+    } else if (lastAppleType === 'mega') {
+      feedback = `Mega apple! +2 worm length (+${lastComboPoints} pts)`
+    } else if (lastAppleType === 'mystery') {
+      feedback = `${mysteryDetail} (+${lastComboPoints} pts)`
     } else {
       feedback = `Apple collected! +${lastComboPoints} pts${streakText}`
     }
@@ -561,6 +772,8 @@ export function moveGame(level: GameLevel, rawState: GameState, direction: Direc
         : `Bird friend freed! ${remBirds} more to rescue.`
   } else if (pickedKeyThisTurn) {
     feedback = gateUnlockedFeedback || 'Key collected!'
+  } else if (pushedBlockThisTurn) {
+    feedback = 'Pushed timber crate forward.'
   } else if (teleportedThisTurn) {
     feedback = 'Warped across the paired stone pads!'
   } else if (slidOnIceThisTurn) {
@@ -583,6 +796,7 @@ export function moveGame(level: GameLevel, rawState: GameState, direction: Direc
 
   return {
     state: {
+      ...state,
       worm,
       remainingApples,
       collectedApples,
@@ -596,13 +810,107 @@ export function moveGame(level: GameLevel, rawState: GameState, direction: Direc
       crackedTiles,
       collapsedTiles,
       rescuedBirds,
+      pushBlocks,
+      removedObstacles,
       combo,
       lastComboPoints,
       usedUndo: state.usedUndo ?? false,
+      shieldCharges,
+      bonusTimeSeconds,
+      extraMovesGranted,
       routeTaken,
       lastEventDetail: lastComboPoints > 0 ? `+${lastComboPoints}` : '',
     },
     event,
+  }
+}
+
+export function applyBoosterEffect(
+  level: GameLevel,
+  state: GameState,
+  booster: BoosterType,
+): { nextState: GameState; applied: boolean; detail: string } {
+  if (state.status === 'completed' || state.status === 'failed') {
+    return { nextState: state, applied: false, detail: 'Round is not active.' }
+  }
+  const boostersUsed = (state.boostersUsed ?? 0) + 1
+  if (booster === 'SAFE_MOVE') {
+    return {
+      applied: true,
+      detail: 'Safe Move shield activated (protects against next hazard)!',
+      nextState: {
+        ...state,
+        shieldCharges: (state.shieldCharges ?? 0) + 1,
+        boostersUsed,
+        feedback: 'Safe Move shield armed for 1 hazard.',
+      },
+    }
+  }
+  if (booster === 'EXTRA_MOVE') {
+    return {
+      applied: true,
+      detail: '+5 Extra Moves added to this level!',
+      nextState: {
+        ...state,
+        extraMovesGranted: (state.extraMovesGranted ?? 0) + 5,
+        boostersUsed,
+        feedback: '+5 bonus moves granted!',
+      },
+    }
+  }
+  // REMOVE_OBSTACLE: clears nearest adjacent destructible hazard (spike/pit/wall-non-border)
+  const head = state.worm[0]
+  const removed = new Set(state.removedObstacles ?? [])
+  const candidates = DIRECTIONS.map((dir) => ({
+    x: head.x + DIRECTION_DELTAS[dir].x,
+    y: head.y + DIRECTION_DELTAS[dir].y,
+  }))
+  const targetObs = level.obstacles.find((obs) => {
+    if (removed.has(coordKey(obs))) return false
+    if (obs.x === 0 || obs.y === 0 || obs.x === level.grid.columns - 1 || obs.y === level.grid.rows - 1) {
+      return false
+    }
+    if (!['spike', 'pit', 'wall', 'gate'].includes(obs.type)) return false
+    return candidates.some((c) => samePosition(c, obs))
+  })
+  if (!targetObs) {
+    return {
+      nextState: state,
+      applied: false,
+      detail: 'Step beside a spike, hollow, gate, or inner wall first.',
+    }
+  }
+  removed.add(coordKey(targetObs))
+  return {
+    applied: true,
+    detail: `Cleared nearby ${targetObs.type}!`,
+    nextState: {
+      ...state,
+      removedObstacles: [...removed],
+      boostersUsed,
+      feedback: `Booster cleared nearby ${targetObs.type}!`,
+    },
+  }
+}
+
+export function reviveStateFromCheckpoint(
+  _level: GameLevel,
+  checkpoint: GameState,
+  currentState: GameState,
+  extraMoves = 5,
+): GameState {
+  const base = checkpoint.worm?.length ? checkpoint : currentState
+  const wasMoveOrTimeFail = currentState.failureCause === 'moves' || currentState.failureCause === 'time'
+  return {
+    ...base,
+    status: 'playing',
+    failureCause: null,
+    revivesUsed: (currentState.revivesUsed ?? 0) + 1,
+    extraMovesGranted: (base.extraMovesGranted ?? 0) + (wasMoveOrTimeFail ? extraMoves : 0),
+    bonusTimeSeconds: (base.bonusTimeSeconds ?? 0) + (currentState.failureCause === 'time' ? 20 : 0),
+    feedback: wasMoveOrTimeFail
+      ? `Revived with +${extraMoves} extra moves!`
+      : 'Revived safely at last checkpoint!',
   }
 }
 
@@ -702,7 +1010,6 @@ export function findHintDirection(
     }
   }
 
-  // State-space BFS over moveGame so ice, teleports, keys, fragile tiles, and moving hazards are respected.
   type QueueNode = { simState: GameState; firstDir: Direction | null }
   const queue: QueueNode[] = [{ simState: state, firstDir: null }]
   const stateHash = (s: GameState) =>
@@ -712,6 +1019,8 @@ export function findHintDirection(
       s.remainingApples.map(coordKey).sort().join(';'),
       (s.collectedKeys ?? []).slice().sort().join(';'),
       (s.rescuedBirds ?? []).slice().sort().join(';'),
+      (s.pushBlocks ?? []).map(coordKey).sort().join(';'),
+      (s.removedObstacles ?? []).slice().sort().join(';'),
       (s.crackedTiles ?? []).slice().sort().join(';'),
       (s.collapsedTiles ?? []).slice().sort().join(';'),
       s.moves % 6,

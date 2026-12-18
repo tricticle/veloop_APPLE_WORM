@@ -9,9 +9,14 @@ import {
   HANDCRAFTED_LEVELS,
   type HandcraftedLevelSpec,
 } from './levels-handcrafted'
+import {
+  BONUS_LEVELS,
+  getDailyChallengeDateKey,
+  getDailyChallengeLevel,
+} from './levels-bonus'
 import type { Difficulty, GameLevel } from './types'
 
-export { getForestBugPosition }
+export { BONUS_LEVELS, getDailyChallengeDateKey, getDailyChallengeLevel, getForestBugPosition }
 export type {
   AppleType,
   Coordinate,
@@ -338,8 +343,15 @@ export const LEVELS: GameLevel[] = [
   ...Array.from({ length: 30 }, (_, index) => buildAdvancedLevel(index + 21)),
 ]
 
+export const ALL_LEVELS: GameLevel[] = [...LEVELS, ...BONUS_LEVELS]
+
 export function getLevel(levelId: number): GameLevel {
-  const level = LEVELS[levelId - 1]
+  if (levelId >= 1000) {
+    const daily = getDailyChallengeLevel()
+    if (daily.id === levelId) return daily
+    return daily
+  }
+  const level = ALL_LEVELS[levelId - 1]
   if (!level) throw new Error(`Level ${levelId} not found`)
   return level
 }

@@ -66,6 +66,16 @@ export const gameProfiles = pgTable('game_profiles', {
   rewardedAdsWatched: integer('rewardedAdsWatched').notNull().default(0),
   noUndoClears: integer('noUndoClears').notNull().default(0),
   birdsRescued: integer('birdsRescued').notNull().default(0),
+  streakDays: integer('streakDays').notNull().default(0),
+  bestStreak: integer('bestStreak').notNull().default(0),
+  lastDailyAt: timestamp('lastDailyAt'),
+  equippedSkin: text('equippedSkin').notNull().default('emerald'),
+  unlockedSkins: jsonb('unlockedSkins').$type<string[]>().notNull().default(['emerald']),
+  boosters: jsonb('boosters')
+    .$type<{ safeMove: number; extraMove: number; removeObstacle: number }>()
+    .notNull()
+    .default({ safeMove: 1, extraMove: 1, removeObstacle: 1 }),
+  role: text('role').notNull().default('USER'),
   settings: jsonb('settings').$type<PlayerSettings>().notNull().default({
     soundEnabled: true,
     musicEnabled: true,
@@ -98,6 +108,17 @@ export const gameSessions = pgTable('game_sessions', {
   applesCollected: integer('applesCollected').notNull().default(0),
   usedUndo: boolean('usedUndo').notNull().default(false),
   starsEarned: integer('starsEarned'),
+  revivesUsed: integer('revivesUsed').notNull().default(0),
+  hintsUsed: integer('hintsUsed').notNull().default(0),
+  boostersUsed: integer('boostersUsed').notNull().default(0),
+  invalidAttempts: integer('invalidAttempts').notNull().default(0),
+  extraMovesGranted: integer('extraMovesGranted').notNull().default(0),
+  doubleScoreApplied: boolean('doubleScoreApplied').notNull().default(false),
+  doubleCoinsApplied: boolean('doubleCoinsApplied').notNull().default(false),
+  coinsEarned: integer('coinsEarned').notNull().default(0),
+  checkpointMove: integer('checkpointMove').notNull().default(0),
+  checkpointScore: integer('checkpointScore').notNull().default(0),
+  checkpointTimestamp: timestamp('checkpointTimestamp').defaultNow(),
   state: jsonb('state').$type<{ current: GameState; history: GameState[] }>().notNull(),
   checkpointState: jsonb('checkpointState').$type<GameState>().notNull(),
   createdAt: timestamp('createdAt').notNull().defaultNow(),
@@ -148,5 +169,65 @@ export const adOpportunities = pgTable('ad_opportunities', {
 export const economyConfigs = pgTable('economy_configs', {
   configKey: text('configKey').primaryKey(),
   config: jsonb('config').$type<Record<string, unknown>>().notNull(),
+  updatedAt: timestamp('updatedAt').notNull().defaultNow(),
+})
+
+export const achievements = pgTable('achievements', {
+  id: text('id').primaryKey(),
+  key: text('key').notNull().unique(),
+  title: text('title').notNull(),
+  description: text('description').notNull(),
+  category: text('category').notNull(),
+  rewardCoins: integer('rewardCoins').notNull().default(25),
+  targetValue: integer('targetValue').notNull().default(1),
+  createdAt: timestamp('createdAt').notNull().defaultNow(),
+})
+
+export const userAchievements = pgTable(
+  'user_achievements',
+  {
+    userId: text('userId').notNull(),
+    achievementKey: text('achievementKey').notNull(),
+    progress: integer('progress').notNull().default(0),
+    unlockedAt: timestamp('unlockedAt'),
+    claimedAt: timestamp('claimedAt'),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.achievementKey] })],
+)
+
+export const dailyChallenges = pgTable('daily_challenges', {
+  dateKey: text('dateKey').primaryKey(),
+  levelId: integer('levelId').notNull(),
+  rewardCoins: integer('rewardCoins').notNull().default(75),
+  createdAt: timestamp('createdAt').notNull().defaultNow(),
+})
+
+export const dailyChallengeEntries = pgTable(
+  'daily_challenge_entries',
+  {
+    userId: text('userId').notNull(),
+    dateKey: text('dateKey').notNull(),
+    score: integer('score').notNull().default(0),
+    moves: integer('moves').notNull().default(0),
+    stars: integer('stars').notNull().default(1),
+    coinsAwarded: integer('coinsAwarded').notNull().default(0),
+    completedAt: timestamp('completedAt').notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.dateKey] })],
+)
+
+export const economyAnalyticsEvents = pgTable('economy_analytics_events', {
+  id: text('id').primaryKey(),
+  userId: text('userId'),
+  sessionId: text('sessionId'),
+  eventName: text('eventName').notNull(),
+  placement: text('placement'),
+  metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: timestamp('createdAt').notNull().defaultNow(),
+})
+
+export const adminSettings = pgTable('admin_settings', {
+  settingKey: text('settingKey').primaryKey(),
+  value: text('value').notNull(),
   updatedAt: timestamp('updatedAt').notNull().defaultNow(),
 })

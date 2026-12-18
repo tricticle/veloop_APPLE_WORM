@@ -1,31 +1,39 @@
-import { desc, eq } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
-import { headers } from 'next/headers'
-import { auth } from '@/lib/auth'
-import { db } from '@/lib/db'
-import { rewardTransactions, walletTransactions } from '@/lib/db/schema'
+import { getPlayerSnapshotServer, getServerActor } from '@/lib/server/economy-service'
 
 export async function GET() {
-  const session = await auth.api.getSession({ headers: await headers() })
-  if (!session?.user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const actor = await getServerActor(true)
+  if (!actor) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const snapshot = await getPlayerSnapshotServer(actor.userId)
 
-  const [wallet, rewards] = await Promise.all([
-    db.select({ id: walletTransactions.id, type: walletTransactions.type, amount: walletTransactions.amount, source: walletTransactions.source, createdAt: walletTransactions.createdAt })
-      .from(walletTransactions)
-      .where(eq(walletTransactions.userId, session.user.id))
-      .orderBy(desc(walletTransactions.createdAt))
-      .limit(25),
-    db.select({ id: rewardTransactions.id, type: rewardTransactions.rewardType, amount: rewardTransactions.amount, source: rewardTransactions.source, status: rewardTransactions.status, createdAt: rewardTransactions.createdAt })
-      .from(rewardTransactions)
-      .where(eq(rewardTransactions.userId, session.user.id))
-      .orderBy(desc(rewardTransactions.createdAt))
-      .limit(25),
-  ])
+  const rewardIds = new Set(
+    snapshot.rewardTransactions.map((r) => r.sessionId).filter((s): s is string => Boolean(s)),
+  )
+  const combined = [
+    ...snapshot.rewardTransactions.map((r) => ({
+      id: r.id,
+      type: r.rewardType,
+      amount: r.amount,
+      source: r.source,
+      status: r.status,
+      createdAt: r.createdAt instanceof Date ? r.createdAt.toISOString() : String(r.createdAt),
+    })),
+    ...snapshot.walletTransactions
+      .filter((w) => !w.referenceId || !rewardIds.has(w.referenceId))
+      .map((w) => ({
+        id: w.id,
+        type: w.type,
+        amount: w.amount,
+        source: w.source,
+        createdAt: w.createdAt instanceof Date ? w.createdAt.toISOString() : String(w.createdAt),
+      })),
+  ]
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    .slice(0, 30)
 
-  const history = [...wallet, ...rewards]
-    .sort((first, second) => second.createdAt.getTime() - first.createdAt.getTime())
-    .slice(0, 25)
-    .map((entry) => ({ ...entry, createdAt: entry.createdAt.toISOString() }))
-
-  return NextResponse.json({ history })
+  return NextResponse.json({
+    history: combined,
+    walletTransactions: snapshot.walletTransactions,
+    rewardTransactions: snapshot.rewardTransactions,
+  })
 }
